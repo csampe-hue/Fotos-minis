@@ -283,12 +283,26 @@ def construir(carpeta_fotos: Callable[[], Path]):
     campos = [miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas, pinturas, en_curso, notas]
     seleccion = [texto, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
 
-    def cargar_listas(marcadas=None, auto=None, a_mano=None):
+    def filtrar_juegos(ep, todos, actual):
+        opciones = ig.juegos_para(ep, todos)
+        claves = [k for _, k in opciones]
+        valor = actual if actual in claves else (claves[0] if claves else None)
+        return gr.update(choices=opciones, value=valor)
+
+    def mencion_del_juego(j, marcadas):
+        cuenta = ig.juegos().get(j, {}).get("cuenta", "")
+        if not cuenta or cuenta in (marcadas or []):
+            return gr.skip()
+        return gr.update(choices=ig.catalogo_menciones(), value=ig.normalizar_menciones(list(marcadas or []) + [cuenta]))
+
+    def cargar_listas(marcadas=None, auto=None, a_mano=None, ep=None, todos=False, actual=None):
+        """Vuelve a leer los .md y actualiza todos los desplegables (al abrir la app, al entrar
+        en la pantalla y con «Recargar listas»)."""
         return (gr.update(choices=ig.catalogo_menciones(), value=ig.normalizar_menciones(marcadas or [])),
                 gr.update(choices=ig.hashtags_preferentes(excluir=auto or []), value=[]),
                 gr.update(choices=ig.catalogo_hashtags(excluir=auto or []),
                           value=ig.normalizar_hashtags(a_mano or [])),
-                _info_libreria())
+                _info_libreria(), filtrar_juegos(ep, todos, actual))
 
     def cambiar_libreria(texto):
         from . import preferencias
@@ -426,12 +440,6 @@ def construir(carpeta_fotos: Callable[[], Path]):
 
     juego.change(lambda j: gr.update(visible=j == "otro"), juego, juego_otro, queue=False)
 
-    def filtrar_juegos(ep, todos, actual):
-        opciones = ig.juegos_para(ep, todos)
-        claves = [k for _, k in opciones]
-        valor = actual if actual in claves else (claves[0] if claves else None)
-        return gr.update(choices=opciones, value=valor)
-
     epoca.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
     todos_juegos.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
     fabricante.blur(marcar_del_fabricante, [fabricante, menciones_chk], menciones_chk, queue=False)
@@ -460,9 +468,11 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, menciones_chk,
                               menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
                     [guardado, registrado])
-    listas = [menciones_chk, tags_pref, tags_mano, info_libreria]
-    libreria.submit(cambiar_libreria, libreria, libreria).then(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
-    libreria.blur(cambiar_libreria, libreria, libreria).then(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
-    b_libreria.click(escoger_libreria, None, libreria).then(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
-    b_recargar.click(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
-    return cargar_listas, listas, [menciones_chk, tags_auto, tags_mano]
+    listas = [menciones_chk, tags_pref, tags_mano, info_libreria, juego]
+    entradas_listas = [menciones_chk, tags_auto, tags_mano, epoca, todos_juegos, juego]
+    libreria.submit(cambiar_libreria, libreria, libreria).then(cargar_listas, entradas_listas, listas)
+    libreria.blur(cambiar_libreria, libreria, libreria).then(cargar_listas, entradas_listas, listas)
+    b_libreria.click(escoger_libreria, None, libreria).then(cargar_listas, entradas_listas, listas)
+    b_recargar.click(cargar_listas, entradas_listas, listas)
+    juego.input(mencion_del_juego, [juego, menciones_chk], menciones_chk, queue=False)
+    return cargar_listas, listas, entradas_listas

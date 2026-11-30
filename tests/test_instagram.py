@@ -269,3 +269,24 @@ def test_reglamentos_filtrados_por_epoca_y_desde_la_libreria(tmp_path, monkeypat
     assert ig.hashtags(ig.Datos(juego="lionrampant", epoca="medieval"))[0] == "#lionrampant"
     # Sin hashtag propio en la librería no se inventa: el bloque principal empieza por #wargaming.
     assert ig.hashtags(ig.Datos(juego="incountry", epoca="moderno"))[0] == "#wargaming"
+
+
+def test_tabla_de_reglamentos_del_md(tmp_path, monkeypatch):
+    monkeypatch.delenv("FOTOS_MINIS_LIBRERIA_IG", raising=False)
+    j = ig.juegos()
+    assert j["spectreoperations"] == {"nombre": "Spectre Operations", "hashtag": "#spectreminiatures",
+                                      "epocas": ["moderno"], "cuenta": "@spectreminiatures"}
+    assert ("Spectre Operations", "spectreoperations") in ig.juegos_para("moderno")
+    assert ig.hashtags(ig.Datos(juego="spectreoperations", epoca="moderno"))[0] == "#spectreminiatures"
+    # La tabla no estropea los nombres de las cuentas.
+    cuentas_ = {c["handle"]: c["nombre"] for c in ig.leer_libreria()[0]}
+    assert cuentas_["@warlordgames"] == "Warlord Games"
+    # Una fila nueva en el .md aparece sin tocar el código.
+    md = tmp_path / "lib.md"
+    md.write_text("### Reglamentos para la app\n| Reglamento | Hashtag | Épocas | Cuenta |\n|---|---|---|---|\n"
+                  "| Lion Rampant | #lionrampant | medieval | @osprey |\n| Frostgrave | | fantasía |  |\n",
+                  encoding="utf-8")
+    monkeypatch.setenv("FOTOS_MINIS_LIBRERIA_IG", str(md))
+    assert [n for n, _ in ig.juegos_para("medieval")] == ["Lion Rampant", "Otro"]
+    assert [n for n, _ in ig.juegos_para("fantasia")] == ["Frostgrave", "Otro"]
+    assert ig._epocas_de("históricas") == ig.HISTORICAS and ig._epocas_de("Japón, ww2") == ["japon", "ww2"]

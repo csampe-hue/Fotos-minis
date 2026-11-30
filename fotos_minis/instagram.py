@@ -195,14 +195,80 @@ JUEGOS: dict[str, dict] = {
 JUEGOS_WARHAMMER = {"warhammer40k", "killteam", "necromunda", "oldworld", "ageofsigmar"}
 
 
+def _sin_acentos(texto: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", texto or "") if unicodedata.category(c) != "Mn").lower()
+
+
+def _epocas_de(texto: str) -> list[str]:
+    """«antigüedad, vikingos» → ['antiguedad', 'vikingos']; «históricas» → todas las
+    históricas; vacío o «todas» → [] (sale en todas)."""
+    salida = []
+    for parte in re.split(r"[,;/]+", texto or ""):
+        t = _sin_acentos(parte).strip()
+        if not t or t in ("todas", "todos"):
+            continue
+        if t.startswith("historic"):
+            salida += HISTORICAS
+            continue
+        for k, v in EPOCAS.items():
+            if t == k or t == _sin_acentos(v["nombre"]) or _sin_acentos(v["nombre"]).startswith(t):
+                salida.append(k)
+                break
+    return list(dict.fromkeys(salida))
+
+
+def reglamentos_tabla(ruta: Path | None = None) -> list[dict]:
+    """Tabla «Reglamentos para la app» del .md: | Reglamento | Hashtag | Épocas | Cuenta |."""
+    ruta = ruta if ruta is not None else ruta_libreria()
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8") if ruta else ""
+    except (OSError, UnicodeDecodeError):
+        return []
+    salida, dentro = [], False
+    for linea in texto.splitlines():
+        bruta = linea.strip()
+        t = re.match(r"^#{1,6}\s+(.*)$", bruta)
+        if t:
+            dentro = _sin_acentos(t.group(1)).startswith("reglamentos para la app")
+            continue
+        if not dentro or not bruta.startswith("|"):
+            continue
+        celdas = [c.strip() for c in bruta.strip("|").split("|")]
+        if len(celdas) < 3 or set(celdas[0]) <= set("-: ") or _sin_acentos(celdas[0]) == "reglamento":
+            continue
+        nombre = _limpiar_md(celdas[0])
+        etiqueta = normalizar_hashtags(celdas[1])
+        cuenta = normalizar_menciones(celdas[3] if len(celdas) > 3 else "")
+        if nombre:
+            salida.append({"nombre": nombre, "hashtag": etiqueta[0].lower() if etiqueta else "",
+                           "epocas": _epocas_de(celdas[2]), "cuenta": cuenta[0] if cuenta else ""})
+    return salida
+
+
+def _clave_juego(nombre: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", _sin_acentos(nombre)) or "juego"
+
+
 def juegos() -> dict[str, dict]:
-    """Los reglamentos de arriba más los hashtags del apartado «Reglamentos» de la librería
-    que aún no estén (así, un reglamento añadido al .md aparece en la app)."""
-    salida = {k: v for k, v in JUEGOS.items() if k != "otro"}
-    conocidos = {v["hashtag"].lower() for v in JUEGOS.values() if v["hashtag"]}
+    """Reglamentos para el desplegable. Manda la tabla «Reglamentos para la app» del .md
+    (se lee cada vez, así que lo que se añada allí aparece al abrir la app); si el .md no la
+    tiene, se usan los de este fichero. Los hashtags sueltos del apartado «Reglamentos» que
+    no estén en ninguno se añaden también, para todas las épocas."""
+    tabla = reglamentos_tabla()
+    if tabla:
+        salida = {}
+        por_nombre = {_sin_acentos(v["nombre"]): k for k, v in JUEGOS.items()}
+        for r in tabla:
+            clave = por_nombre.get(_sin_acentos(r["nombre"])) or _clave_juego(r["nombre"])
+            salida[clave] = r
+    else:
+        salida = {k: v for k, v in JUEGOS.items() if k != "otro"}
+    conocidos = {v["hashtag"].lower() for v in salida.values() if v["hashtag"]}
     for h in reglamentos_libreria():
         if h.lower() not in conocidos:
             salida[h.lstrip("#").lower()] = {"nombre": h, "hashtag": h, "epocas": []}
+            conocidos.add(h.lower())
     salida["otro"] = JUEGOS["otro"]
     return salida
 
@@ -530,7 +596,7 @@ def reglamentos_libreria(ruta: Path | None = None) -> list[str]:
         if t:
             dentro = t.group(1).lower().startswith("reglamentos")
             continue
-        if dentro:
+        if dentro and not linea.strip().startswith("|"):
             salida += [f"#{x.lower()}" for x in _RE_HASHTAG.findall(linea)]
     return normalizar_hashtags(salida)
 
@@ -553,7 +619,7 @@ def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
     except (OSError, UnicodeDecodeError):
         return [], []
     cuentas_, etiquetas, vistos = [], [], set()
-    apartado, retirados = "", False
+    apartado, retirados, tabla_juegos = "", False, False
 
     def anadir(handle: str, nombre: str, comprobar: bool):
         if handle.lower() != CUENTA.lstrip("@").lower() and handle.lower() not in vistos:
@@ -566,7 +632,10 @@ def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
         if titulo:                           # encabezado markdown («### 2.1 Fabricantes»)
             apartado = re.sub(r"^[\d.]+\s*", "", titulo.group(1)).split("—")[0].strip()
             retirados = "retirad" in apartado.lower()
+            tabla_juegos = _sin_acentos(apartado).startswith("reglamentos para la app")
             continue
+        if tabla_juegos and bruta.startswith("|"):
+            continue                         # la tabla de reglamentos la lee reglamentos_tabla()
         if retirados:
             continue
         if bruta.startswith("|"):

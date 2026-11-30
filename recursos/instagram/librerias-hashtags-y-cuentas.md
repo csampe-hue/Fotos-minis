@@ -50,10 +50,39 @@ Orden: los 5 primeros son el bloque principal (válido también desde la app); e
 - **Colonial / s. XIX:** #colonialwargaming #americancivilwar #zuluwar
 - **WWI:** #ww1wargaming #greatwar
 - **WWII:** #boltaction #ww2miniatures #ww2wargaming #ww2 #worldwar2 #easternfront #urbancombat #chainofcommand
-- **Moderno / Vietnam / Guerra Fría:** #modernwargaming #vietnamwar #modernwarfare
+- **Moderno / Vietnam / Guerra Fría:** #modernwargaming #vietnamwar #modernwarfare #spectreminiatures
 
 ### Reglamentos (como hashtag)
-#testofhonour #boltaction #sagawargames #hailcaesar #blackpowder #pikeandshotte #chainofcommand #bloodonthesands
+#testofhonour #boltaction #sagawargames #hailcaesar #blackpowder #pikeandshotte #chainofcommand #bloodonthesands #spectreminiatures
+
+### Reglamentos para la app
+La app Fotos Minis lee esta tabla al arrancar para el desplegable «Reglamento». Épocas: antigüedad, vikingos, medieval, japón, renacimiento, napoleónico, colonial, ww1, ww2, moderno, scifi, fantasía; «históricas» = todas las históricas; vacío = todas. Hashtag vacío: no tiene hashtag propio (no se inventa). La cuenta se propone como mención al elegir el reglamento.
+
+| Reglamento | Hashtag | Épocas | Cuenta |
+|---|---|---|---|
+| Hail Caesar | #hailcaesar | antigüedad, vikingos, medieval | @warlordgames |
+| Blood on the Sands | #bloodonthesands | antigüedad | @bloodonthesands |
+| SAGA | #sagawargames | vikingos, medieval |  |
+| Test of Honour | #testofhonour | japón | @greyfornowgames |
+| Pike & Shotte | #pikeandshotte | renacimiento | @warlordgames |
+| Black Powder | #blackpowder | napoleónico, colonial | @warlordgames |
+| Bolt Action | #boltaction | ww2 | @warlordgames |
+| Chain of Command | #chainofcommand | ww2 |  |
+| Fire! Modern Combat |  | moderno | @firewargame |
+| UMS: Modern Age |  | moderno | @capitanmattia |
+| Incountry |  | moderno | @incountrygame |
+| Blkout |  | moderno | @blkout_wargame |
+| Haywire |  | moderno | @haywire_wargame |
+| Spectre Operations | #spectreminiatures | moderno | @spectreminiatures |
+| Perry Miniatures (sin reglamento) | #perryminiatures | históricas |  |
+| Warhammer 40,000 | #warhammer40k | scifi | @warhammerofficial |
+| Kill Team | #killteam | scifi | @warhammerofficial |
+| Necromunda | #necromunda | scifi | @warhammerofficial |
+| Infinity | #infinitythegame | scifi | @corvusbelli |
+| Star Wars Legion | #starwarslegion | scifi | @fantasyflightgames_es |
+| Marvel Crisis Protocol | #marvelcrisisprotocol | scifi, fantasía |  |
+| Warhammer: The Old World | #warhammertheoldworld | fantasía | @warhammerofficial |
+| Warhammer Age of Sigmar | #warhammerageofsigmar | fantasía | @warhammerofficial |
 
 ### Ciencia ficción / fantasía
 #warhammer40k #warhammercommunity #warhammer #40k #gamesworkshop #killteam #necromunda #grimdark #oldhammer #warhammerconversions #infinitythegame #skirmishgames #starwarslegion #scifiminiatures #fantasyminiatures #fantasywargaming #marvelcrisisprotocol

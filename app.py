@@ -719,6 +719,8 @@ with gr.Blocks(title="Fotos Minis", fill_width=True) as demo:
     controles = [modelo, huecos, *ajustes]  # mismo orden que perfiles.CAMPOS
     suelo.change(lambda v: (gr.update(visible=v == "original"), gr.update(visible=v != "original")),
                  suelo, [grupo_original, grupo_horizonte], queue=False)
+    # Al arrancar, los desplegables de Instagram se rellenan desde los .md de la librería.
+    demo.load(cargar_listas_ig, entradas_listas_ig, salidas_listas_ig, queue=False)
     demo.load(al_abrir, None, [*controles, perfil, estado_perfiles, apariencia, carpeta]) \
         .then(None, apariencia, None, js=APLICAR_APARIENCIA)
     # Por la cola (no queue=False): sólo así Gradio muestra los avisos gr.Info/gr.Warning.

@@ -254,8 +254,10 @@ que la skill «sampepainting-post»:
   publicación; pulsando una se mueve con ◀ ▶ o se quita. Como mucho 20 (límite de Instagram).
 - **Datos**: miniatura, fabricante, época, reglamento, ejército, técnicas, pintura y si es
   trabajo en curso. El desplegable de reglamentos se filtra por la época elegida («Ver todos los
-  reglamentos» quita el filtro). Incluye los de la librería .md; un hashtag nuevo en su
-  apartado «Reglamentos» aparece solo.
+  reglamentos» quita el filtro). Los reglamentos salen de la tabla «Reglamentos para la app» de
+  la librería .md (nombre, hashtag, épocas y cuenta, que se propone como mención al elegirlo):
+  para añadir uno basta con una fila nueva. La app relee los .md al arrancar, al entrar en la
+  pantalla y con «Recargar listas».
 - **Texto en inglés** (hook de ≤125 caracteres, contexto de mesa y época, técnica y una
   pregunta). Lo redacta **Claude Code** de tu ordenador (`claude -p`, con la sesión de tu
   suscripción: no hace falta clave de API) mirando las fotos y siguiendo la guía. Si hay una
