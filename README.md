@@ -281,8 +281,10 @@ que la skill «sampepainting-post»:
   un @handle toma el texto que lo acompaña como nombre («- Victrix: @victrixltd»).
 - **Música**: 3 propuestas según la época (sólo se puede añadir desde la app del móvil).
 - **Texto alternativo** y **historia**: 3–5 pantallas 1080×1920 (portada + una por foto,
-  última con el tercio inferior libre para la encuesta) con las instrucciones de stickers. La
-  historia se genera sola a partir de las fotos del carrusel y se rehace al cambiarlo.
+  última con el tercio inferior libre para la encuesta) con las instrucciones de stickers. Al
+  preparar con Claude, Claude escribe también el guion de la historia (qué foto va en cada
+  pantalla, título, subtítulo y opciones de encuesta), editable como «foto | TÍTULO | subtítulo»;
+  sin guion, la historia se hace sola con las fotos del carrusel y se rehace al cambiarlo.
 - **Copiar texto y abrir Instagram** copia la publicación completa y abre instagram.com
   (Crear → Publicación). **Guardar todo en la carpeta** deja en
   `<carpeta de guardado>/Instagram/<fecha> <miniatura>/` las fotos numeradas, las pantallas

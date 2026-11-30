@@ -238,6 +238,14 @@ def construir(carpeta_fotos: Callable[[], Path]):
                     b_libreria = gr.Button("Elegir…", scale=0, min_width=90, size="sm")
                 b_recargar = gr.Button("Recargar listas", size="sm")
                 info_libreria = gr.Markdown(_info_libreria)
+            with gr.Accordion("Registro de publicaciones", open=True):
+                gr.Markdown("Cuando la publiques, pega aquí el enlace del post y guárdala en el registro.")
+                with gr.Row():
+                    enlace_post = gr.Textbox(label="Enlace del post",
+                                             placeholder="https://www.instagram.com/sampepainting/p/…")
+                    titulo_post = gr.Textbox(label="Título corto", placeholder="Onna Bugeisha")
+                b_registro = gr.Button("Guardar en el registro", variant="primary", size="sm")
+                tabla_registro = gr.Markdown(ig.tabla_registro)
         with gr.Column(scale=2, min_width=420):
             aviso = gr.Markdown()
             formato = gr.Markdown()
@@ -271,22 +279,16 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 musica = gr.Markdown()
             with gr.Accordion("Historia", open=True):
                 with gr.Row():
-                    titulos = gr.Textbox(label="Títulos de las pantallas (uno por línea)", lines=4)
-                    subtitulo = gr.Textbox(label="Subtítulo de la portada", lines=1)
-                b_historias = gr.Button("Generar historia desde el carrusel", size="sm")
-                galeria = gr.Gallery(label="Pantallas 1080×1920 (se hacen solas con las fotos del carrusel: "
-                                           "portada con la 1.ª y una pantalla por foto, hasta 5)",
+                    titulos = gr.Textbox(label="Guion de la historia: una pantalla por línea, «foto | TÍTULO | "
+                                               "subtítulo» (lo prepara Claude; puedes editarlo)", lines=5, scale=3)
+                    subtitulo = gr.Textbox(label="Subtítulo de la portada (si el guion no trae uno)", lines=1,
+                                           scale=1)
+                b_historias = gr.Button("Rehacer la historia con este guion", size="sm")
+                galeria = gr.Gallery(label="Pantallas 1080×1920 (con el guion de Claude; sin guion, portada "
+                                           "con la 1.ª foto y una pantalla por foto, hasta 5)",
                                      columns=5, height=420, object_fit="contain", preview=False,
                                      interactive=False)
                 instrucciones = gr.Markdown()
-            with gr.Accordion("Registro de publicaciones", open=False):
-                gr.Markdown("Cuando la publiques, pega aquí el enlace del post y guárdala en el registro.")
-                with gr.Row():
-                    enlace_post = gr.Textbox(label="Enlace del post",
-                                             placeholder="https://www.instagram.com/sampepainting/p/…")
-                    titulo_post = gr.Textbox(label="Título corto", placeholder="Onna Bugeisha")
-                b_registro = gr.Button("Guardar en el registro", variant="primary", size="sm")
-                tabla_registro = gr.Markdown(ig.tabla_registro)
     pregunta = gr.State("")
     registrado = gr.State("")
 
@@ -377,12 +379,11 @@ def construir(carpeta_fotos: Callable[[], Path]):
         rutas = _fotos(rutas)
         if not rutas:
             return []
-        titulos_ = [t.strip().upper() for t in (lista_titulos or "").splitlines() if t.strip()]
-        if not titulos_:
-            titulos_ = [(d.ejercito or d.miniatura or "NEW ON THE TABLE").strip().upper()] + \
-                       [f"DETAIL {k}" for k in range(1, min(len(rutas), 5))]
+        guion = ig.leer_guion(lista_titulos, len(rutas))
+        titulos_ = [(d.ejercito or d.miniatura or "NEW ON THE TABLE").strip().upper()] + \
+                   [f"DETAIL {k}" for k in range(1, min(len(rutas), 5))]
         sub = sub or d.ejercito or d.nombre_juego or ""
-        pantallas = ig.historias(rutas, titulos_, sub, d.nombre_juego)
+        pantallas = ig.historias(rutas, titulos_, sub, d.nombre_juego, guion=guion)
         tmp = Path(tempfile.mkdtemp(prefix="historia_"))
         rutas_png = []
         for i, p in enumerate(pantallas, 1):
@@ -401,7 +402,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
         pub = ig.preparar(d, rutas, usar_claude=claude, anteriores=ig.captions_anteriores(carpeta_fotos()))
         progress(0.7, desc="Creando las pantallas de la historia…")
         sub = d.ejercito or d.nombre_juego or ""
-        titulos_txt = "\n".join(pub.titulos_historia)
+        titulos_txt = ig.guion_a_texto(pub.historia) if pub.historia else "\n".join(pub.titulos_historia)
         pngs = hacer_pantallas(rutas, titulos_txt, sub, *valores)
         aviso_txt = f"⚠️ {pub.aviso}" if pub.aviso else f"Texto redactado con {pub.origen}."
         pref = ig.hashtags_preferentes(excluir=pub.hashtags)
@@ -410,7 +411,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 gr.update(choices=pub.hashtags, value=pub.hashtags), gr.update(choices=pref, value=[]),
                 gr.update(choices=ig.catalogo_hashtags(excluir=pub.hashtags + pref), value=[]),
                 cap, info, pub.alt_text, ig.texto_musica(pub.musica), titulos_txt, sub, pngs,
-                ig.instrucciones_historia(menc, pub.pregunta), pub.pregunta, "",
+                ig.instrucciones_historia(menc, pub.pregunta, encuesta=pub.encuesta), pub.pregunta, "",
                 gr.update(choices=ig.catalogo_menciones(), value=menc))
 
     def registrar(cap, ya, fab, marcadas, nuevas, auto, pref, a_mano):

@@ -311,3 +311,37 @@ def test_registro_incluye_onna_bugeisha_y_guarda(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(ValueError):
         ig.anadir_al_registro("x", "", "", "http://inseguro")
+
+
+def test_historia_preparada_por_claude(tmp_path):
+    from fotos_minis import instagram as ig
+    r = {"hook": "Three new blades.", "body": ["For Test of Honour."], "question": "Spear, shadow or sword?",
+         "alt_text": "Three samurai women.", "format": "carousel",
+         "story": {"frames": [{"photo": 3, "title": "Onna Bugeisha", "subtitle": "new on my painting table"},
+                              {"photo": 1, "title": "the spear", "subtitle": "onna-musha"},
+                              {"photo": 9, "title": "fuera", "subtitle": ""}],
+                   "poll_options": ["Spear", "Shadow", "Sword"]}}
+    p = ig._publicacion_de(ig.Datos(miniatura="Onna Bugeisha"), r, 3, "Claude Code")
+    assert p.historia == [(3, "ONNA BUGEISHA", "new on my painting table"), (1, "THE SPEAR", "onna-musha")]
+    assert p.titulos_historia == ["ONNA BUGEISHA", "THE SPEAR"] and p.encuesta == ["Spear", "Shadow", "Sword"]
+    texto = ig.guion_a_texto(p.historia)
+    assert texto.splitlines()[0] == "3 | ONNA BUGEISHA | new on my painting table"
+    # Editado a mano: líneas sólo con título usan la foto de su posición; las que no existen se descartan.
+    assert ig.leer_guion(texto + "\n7 | NO", 3) == p.historia
+    assert ig.leer_guion("the cover\nthe sword | katana", 3) == [(1, "THE COVER", ""), (2, "THE SWORD", "katana")]
+    assert ig.leer_guion(texto, 2) == [(1, "THE SPEAR", "onna-musha")]
+    assert "Spear / Shadow / Sword" in ig.instrucciones_historia([], p.pregunta, encuesta=p.encuesta)
+    assert "story" in ig.ESQUEMA["required"]
+
+
+def test_historias_con_guion(tmp_path):
+    from fotos_minis import instagram as ig
+    from PIL import Image
+    rutas = []
+    for i, c in enumerate([(200, 0, 0), (0, 200, 0)]):
+        r = tmp_path / f"c{i}.jpg"
+        Image.new("RGB", (400, 300), c).save(r)
+        rutas.append(str(r))
+    pantallas = ig.historias(rutas, ["X"], "sub", "Test of Honour", guion=[(2, "PORTADA", "a"), (1, "B", "")])
+    assert len(pantallas) == 2 and all(p.size == (1080, 1920) for p in pantallas)
+    assert pantallas[0].getpixel((540, 1000))[1] > 150   # la portada usa la foto 2 (verde)
