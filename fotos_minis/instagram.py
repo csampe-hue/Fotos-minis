@@ -281,7 +281,7 @@ def formato_publicacion(n_fotos: int) -> str:
         return "—"
     if n_fotos == 1:
         return "Foto única"
-    return f"Carrusel de {n_fotos} fotos (en el orden en que las has añadido)"
+    return f"Carrusel de {n_fotos} fotos (en el orden de la vista previa)"
 
 
 # --------------------------------------------------------------------------- #

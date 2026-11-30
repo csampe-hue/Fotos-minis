@@ -203,3 +203,19 @@ def test_formatos_de_la_libreria(tmp_path):
         ("@sagas_of_history", "Histórico", False),
     ]
     assert etiquetas == []
+
+
+def test_carrusel_se_suma_ordena_y_quita():
+    pytest.importorskip("gradio")
+    from fotos_minis import publicar_ui as ui
+    lista = ui.anadir_fotos([], ["a.jpg", "b.png"])
+    lista = ui.anadir_fotos(lista, ["c.jpg", "a.jpg", "nota.txt"])          # se suman, sin repetir
+    assert lista == ["a.jpg", "b.png", "c.jpg"]
+    lista, i = ui.mover_foto(lista, 2, -1)
+    assert lista == ["a.jpg", "c.jpg", "b.png"] and i == 1
+    lista, i = ui.mover_foto(lista, 0, -1)                                    # ya es la primera
+    assert lista[0] == "a.jpg" and i == 0
+    lista, i = ui.quitar_foto(lista, 2)
+    assert lista == ["a.jpg", "c.jpg"] and i == 1
+    muchas = ui.anadir_fotos([], [f"{k}.jpg" for k in range(30)])
+    assert len(muchas) == ui.MAX_CARRUSEL

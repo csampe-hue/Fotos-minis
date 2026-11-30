@@ -249,8 +249,9 @@ Al abrir la app se elige entre **Procesar imágenes** (todo lo de arriba) y **Pu
 Instagram**; el botón «← Inicio» vuelve a la elección. La pantalla de publicar hace lo mismo
 que la skill «sampepainting-post»:
 
-- **Fotos** en el orden del carrusel (se pueden reordenar arrastrando) o «Traer las últimas
-  procesadas» (las guardadas en las últimas 24 h).
+- **Fotos**: se van sumando al carrusel (de una en una o varias, o «Añadir las últimas
+  procesadas» de las últimas 24 h). La vista previa las muestra numeradas en el orden de
+  publicación; pulsando una se mueve con ◀ ▶ o se quita. Como mucho 20 (límite de Instagram).
 - **Datos**: miniatura, fabricante, época, reglamento, ejército, técnicas, pintura y si es
   trabajo en curso.
 - **Texto en inglés** (hook de ≤125 caracteres, contexto de mesa y época, técnica y una
