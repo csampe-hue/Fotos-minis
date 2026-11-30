@@ -929,21 +929,75 @@ def _sistema() -> str:
                     "above, follow it:\n\n" + guia) if guia else "")
 
 
+INSTALAR_CLAUDE_CODE = ("Para usarlo, instala Claude Code en Terminal con "
+                        "«curl -fsSL https://claude.ai/install.sh | bash», ejecuta «claude» una vez para "
+                        "iniciar sesión con tu cuenta y vuelve a preparar. Si ya lo tienes, escribe su ruta "
+                        "(«which claude» en Terminal) en «Ruta de Claude Code».")
+
+
+def _es_claude_code(ruta: str | Path, comprobar: bool = False) -> bool:
+    """¿Es un ejecutable llamado exactamente «claude»? Con ``comprobar`` se pregunta su versión,
+    para no confundirlo con la app de escritorio (Claude.app/Contents/MacOS/Claude)."""
+    import subprocess
+    p = Path(ruta)
+    if p.name != "claude" or not p.is_file() or not os.access(p, os.X_OK):
+        return False
+    if not comprobar:
+        return True
+    try:
+        r = subprocess.run([str(p), "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and "claude code" in (r.stdout + r.stderr).lower()
+
+
+def _claude_de_la_app_de_escritorio() -> list[Path]:
+    """Copias de Claude Code que descarga la app de escritorio de Claude (la más nueva primero)."""
+    casa = Path.home()
+    raices = [casa / "Library/Application Support/Claude", casa / "Library/Application Support/Claude-3p",
+              Path("/Applications/Claude.app/Contents"), casa / "Applications/Claude.app/Contents",
+              casa / "AppData/Roaming/Claude", casa / ".config/Claude"]
+    hallados = []
+    for raiz in raices:
+        if not raiz.is_dir():
+            continue
+        for actual, dirs, ficheros in os.walk(raiz):
+            if Path(actual).relative_to(raiz).parts.__len__() >= 5:
+                dirs[:] = []
+            dirs[:] = [x for x in dirs if x not in ("node_modules", "Cache", "Code Cache", "GPUCache", "logs",
+                                                   "IndexedDB", "Local Storage", "Session Storage")]
+            if "claude" in ficheros:
+                hallados.append(Path(actual) / "claude")
+    return sorted(hallados, key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+
+
 def buscar_claude_code() -> str | None:
     """Ruta del programa «claude» (Claude Code). La app abierta desde el Dock no hereda el
-    PATH de la Terminal, así que se buscan también las rutas de instalación habituales y,
-    en último caso, se pregunta al shell de inicio de sesión."""
+    PATH de la Terminal, así que se mira, por orden: la ruta indicada en la app, el PATH,
+    las rutas de instalación habituales, el shell de inicio de sesión y la copia que trae la
+    app de escritorio de Claude."""
+    import glob
     import shutil
     import subprocess
     if os.environ.get("FOTOS_MINIS_CLAUDE"):
         return os.environ["FOTOS_MINIS_CLAUDE"]
+    try:
+        from . import preferencias
+        indicada = preferencias.claude_code()
+    except Exception:  # noqa: BLE001
+        indicada = ""
+    if indicada and _es_claude_code(Path(indicada).expanduser()):
+        return str(Path(indicada).expanduser())
     encontrado = shutil.which("claude")
     if encontrado:
         return encontrado
     casa = Path.home()
-    for c in (casa / ".local/bin/claude", casa / ".claude/local/claude", Path("/opt/homebrew/bin/claude"),
-              Path("/usr/local/bin/claude"), casa / ".npm-global/bin/claude"):
-        if c.is_file() and os.access(c, os.X_OK):
+    candidatos = [casa / ".local/bin/claude", casa / ".claude/local/claude", Path("/opt/homebrew/bin/claude"),
+                  Path("/usr/local/bin/claude"), casa / ".npm-global/bin/claude", casa / ".bun/bin/claude",
+                  casa / ".volta/bin/claude", casa / "bin/claude"]
+    candidatos += [Path(p) for p in sorted(glob.glob(str(casa / ".nvm/versions/node/*/bin/claude")), reverse=True)]
+    for c in candidatos:
+        if _es_claude_code(c):
             return str(c)
     shell = os.environ.get("SHELL") or "/bin/zsh"
     try:
@@ -953,6 +1007,9 @@ def buscar_claude_code() -> str | None:
             return ruta
     except (OSError, subprocess.SubprocessError, IndexError):
         pass
+    for c in _claude_de_la_app_de_escritorio():
+        if _es_claude_code(c, comprobar=True):
+            return str(c)
     return None
 
 
@@ -965,7 +1022,8 @@ def caption_claude_code(d: Datos, fotos: list[str], anteriores: str = "", ejecut
     import tempfile
     ejecutable = ejecutable or buscar_claude_code()
     if not ejecutable:
-        raise FileNotFoundError("no encuentro Claude Code (el programa «claude»)")
+        raise FileNotFoundError("no encuentro Claude Code, el programa «claude» de la Terminal; "
+                                "la app de escritorio de Claude no basta")
     ejecutar = ejecutar or subprocess.run
     with tempfile.TemporaryDirectory(prefix="fotos_minis_ig_") as tmp:
         rutas = []
@@ -1092,6 +1150,8 @@ def preparar(d: Datos, fotos: list[str], usar_claude: bool = True, anteriores: s
     if fallos:
         p.aviso = ("No se pudo usar Claude (" + "; ".join(fallos) + "). Texto hecho con plantilla: "
                    "pulsa «Copiar prompt para claude.ai» para redactarlo allí.")
+        if not buscar_claude_code():
+            p.aviso += " " + INSTALAR_CLAUDE_CODE
     return p
 
 

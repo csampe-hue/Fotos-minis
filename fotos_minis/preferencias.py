@@ -63,6 +63,22 @@ def fijar_libreria_instagram(texto: str) -> str:
     return texto
 
 
+def claude_code() -> str:
+    """Ruta del programa «claude» indicada a mano (vacía: buscarlo solo)."""
+    return str(_leer().get("claude_code", ""))
+
+
+def fijar_claude_code(texto: str) -> str:
+    texto = (texto or "").strip().strip('"').strip("'")
+    if texto:
+        ruta = Path(texto).expanduser()
+        if not ruta.is_file() or not os.access(ruta, os.X_OK):
+            raise ValueError(f"No encuentro el programa {ruta} (en Terminal, «which claude» dice dónde está).")
+        texto = str(ruta)
+    _escribir("claude_code", texto)
+    return texto
+
+
 # --------------------------------------------------------------------------- #
 # Carpeta de guardado
 # --------------------------------------------------------------------------- #

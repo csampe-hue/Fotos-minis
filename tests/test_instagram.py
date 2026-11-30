@@ -345,3 +345,34 @@ def test_historias_con_guion(tmp_path):
     pantallas = ig.historias(rutas, ["X"], "sub", "Test of Honour", guion=[(2, "PORTADA", "a"), (1, "B", "")])
     assert len(pantallas) == 2 and all(p.size == (1080, 1920) for p in pantallas)
     assert pantallas[0].getpixel((540, 1000))[1] > 150   # la portada usa la foto 2 (verde)
+
+
+def test_buscar_claude_code(tmp_path, monkeypatch):
+    import os
+    from fotos_minis import instagram as ig, preferencias
+    monkeypatch.setenv("FOTOS_MINIS_PERFILES", str(tmp_path / "perfiles.json"))
+    monkeypatch.delenv("FOTOS_MINIS_CLAUDE", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "vacio"))
+    monkeypatch.setenv("SHELL", "/bin/false")
+    monkeypatch.setattr(ig.Path, "home", classmethod(lambda cls: tmp_path))
+
+    def programa(ruta, version="2.1.0 (Claude Code)"):
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(f"#!/bin/sh\necho '{version}'\n")
+        os.chmod(ruta, 0o755)
+        return ruta
+
+    assert ig.buscar_claude_code() is None
+    # La app de escritorio: su ejecutable «Claude» no vale; la copia de Claude Code que descarga, sí.
+    programa(tmp_path / "Applications/Claude.app/Contents/MacOS/Claude", "Electron")
+    escritorio = programa(tmp_path / "Library/Application Support/Claude/claude-code/2.1.0/claude")
+    assert ig.buscar_claude_code() == str(escritorio)
+    # Una instalación habitual tiene prioridad, y la ruta indicada a mano, más aún.
+    local = programa(tmp_path / ".local/bin/claude")
+    assert ig.buscar_claude_code() == str(local)
+    propio = programa(tmp_path / "otro/claude")
+    assert preferencias.fijar_claude_code(str(propio)) == str(propio)
+    assert ig.buscar_claude_code() == str(propio)
+    with pytest.raises(ValueError):
+        preferencias.fijar_claude_code(str(tmp_path / "no/existe"))

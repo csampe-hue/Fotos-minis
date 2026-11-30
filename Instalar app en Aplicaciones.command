@@ -1,7 +1,7 @@
 #!/bin/bash
 # Crea «Fotos Minis.app» en Aplicaciones: doble clic en Finder.
 cd "$(dirname "$0")" || exit 1
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.claude/local:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 fallo() { echo; echo "ERROR: $1"; echo "Pulsa Intro para cerrar esta ventana."; read -r; exit 1; }
 

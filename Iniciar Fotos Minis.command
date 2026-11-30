@@ -4,7 +4,7 @@
 
 URL="http://127.0.0.1:7860"
 cd "$(dirname "$0")" || exit 1
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.claude/local:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 abrir_navegador() {
     if command -v open >/dev/null 2>&1; then open "$URL"; else xdg-open "$URL" >/dev/null 2>&1; fi
