@@ -259,14 +259,16 @@ que la skill «sampepainting-post»:
   Para no repetirse, Claude ve los hooks y preguntas de las últimas publicaciones guardadas.
 - **Menciones**: desplegable con las cuentas de la librería y las ya usadas (se marcan solas
   las del fabricante). Una cuenta nueva se escribe en el mismo desplegable y queda guardada
-  para la próxima vez. No se inventan handles: las que trae la app
-  (`recursos/cuentas_instagram.json`) salen con «(comprobar)» hasta que se usan.
+  para la próxima vez. No se inventan handles: las marcadas «(comprobar)» en la librería salen
+  así hasta que se usan.
 - **Hashtags**: como mucho 15 automáticos (los 5 primeros son el bloque principal), más
   casillas de **preferentes** (los más usados y los últimos añadidos a mano) y un desplegable
   con todos los de la librería, donde también se escriben otros. Se avisa si se pasa del
   límite de 30 de Instagram.
-- **Librería (.md)**: en «Librería de hashtags y cuentas» se elige el fichero .md que mantienes
-  con la skill. La app lo lee de nuevo al entrar en la pantalla, al preparar y con «Recargar
+- **Librería (.md)**: por defecto se usan los .md de `recursos/instagram/`
+  (`librerias-hashtags-y-cuentas.md` y `guia-publicaciones-sampepainting.md`, que Claude sigue al
+  redactar). Para actualizarlos basta con editar o sustituir esos ficheros; en «Librería de
+  hashtags y cuentas» también se puede elegir otro .md. La app lo lee de nuevo al entrar en la pantalla, al preparar y con «Recargar
   listas»: si actualizas el .md, los desplegables cambian sin tocar la app. De cada línea con
   un @handle toma el texto que lo acompaña como nombre («- Victrix: @victrixltd»).
 - **Música**: 3 propuestas según la época (sólo se puede añadir desde la app del móvil).

@@ -108,11 +108,12 @@ def _libreria_actual() -> str:
 def _info_libreria() -> str:
     ruta = ig.ruta_libreria()
     if not ruta:
-        return "Sin librería: se usan las cuentas que trae la app y las que has ido añadiendo."
+        return "Sin librería: se usan las cuentas y hashtags que has ido añadiendo."
     if not ruta.is_file():
         return f"⚠️ No encuentro `{ruta}`."
     cuentas_, etiquetas = ig.leer_libreria(ruta)
-    return f"Leídas {len(cuentas_)} cuentas y {len(etiquetas)} hashtags de `{ruta.name}`."
+    origen = " (la de la app)" if ruta == ig.LIBRERIA_POR_DEFECTO else ""
+    return f"Leídas {len(cuentas_)} cuentas y {len(etiquetas)} hashtags de `{ruta.name}`{origen}."
 
 
 def elegir_md() -> str | None:
@@ -162,9 +163,11 @@ def construir(carpeta_fotos: Callable[[], Path]):
                                       info="Necesita la clave de la API de Anthropic; si no, usa una plantilla.")
             b_preparar = gr.Button("Preparar publicación", variant="primary")
             with gr.Accordion("Librería de hashtags y cuentas (.md)", open=False):
-                gr.Markdown("Elige el fichero .md de la librería (el que actualizas desde la skill). La app "
-                            "lo vuelve a leer cada vez que preparas una publicación o pulsas «Recargar», así "
-                            "que sus cambios aparecen en los desplegables sin reinstalar nada.")
+                gr.Markdown("Por defecto se usa la que viene con la app (`recursos/instagram/`). Puedes "
+                            "elegir otro .md; déjalo vacío para volver a la de la app. Se vuelve a leer cada "
+                            "vez que preparas una publicación o pulsas «Recargar listas», así que sus cambios "
+                            "aparecen sin reinstalar nada. Si junto a ella hay una "
+                            "`guia-publicaciones-sampepainting.md`, Claude la sigue al redactar.")
                 with gr.Row(equal_height=True):
                     libreria = gr.Textbox(label="Fichero", value=_libreria_actual, scale=5, max_lines=1,
                                           placeholder="Escribe o pega la ruta, o pulsa Elegir…")

@@ -413,16 +413,38 @@ def catalogo_hashtags(excluir: list[str] = ()) -> list[str]:
             if h.lower() not in fuera]
 
 
-RUTA_CUENTAS_BASE = Path(__file__).resolve().parent.parent / "recursos" / "cuentas_instagram.json"
+RECURSOS_IG = Path(__file__).resolve().parent.parent / "recursos" / "instagram"
+LIBRERIA_POR_DEFECTO = RECURSOS_IG / "librerias-hashtags-y-cuentas.md"
+GUIA_POR_DEFECTO = RECURSOS_IG / "guia-publicaciones-sampepainting.md"
 
 _RE_MENCION = re.compile(r"(?<![\w.@/])@([A-Za-z0-9._]{1,30})(?![\w@])")
 _RE_HASHTAG = re.compile(r"(?<![\w&/])#(\w{2,100})", re.UNICODE)
 
 
 def ruta_libreria() -> Path | None:
+    """La librería elegida en la app o, si no hay ninguna, la que viene con el programa
+    (recursos/instagram/librerias-hashtags-y-cuentas.md)."""
     from . import preferencias
     texto = preferencias.libreria_instagram()
-    return Path(texto).expanduser() if texto else None
+    if texto:
+        return Path(texto).expanduser()
+    return LIBRERIA_POR_DEFECTO if LIBRERIA_POR_DEFECTO.is_file() else None
+
+
+def leer_guia(ruta: Path | None = None) -> str:
+    """Guía de voz y criterios (recursos/instagram/guia-publicaciones-sampepainting.md, o
+    la que esté junto a la librería elegida). Se lee en cada publicación."""
+    candidatas = [ruta] if ruta else []
+    lib = ruta_libreria()
+    if lib:
+        candidatas.append(lib.with_name(GUIA_POR_DEFECTO.name))
+    candidatas.append(GUIA_POR_DEFECTO)
+    for c in candidatas:
+        try:
+            return Path(c).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError, TypeError):
+            continue
+    return ""
 
 
 def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
@@ -444,7 +466,9 @@ def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
             continue                     # encabezado markdown («## Cuentas»)
         handles = _RE_MENCION.findall(linea)
         if handles:
-            nombre = _RE_MENCION.sub("", linea)
+            comprobar = bool(re.search(r"\(\s*comprobar\s*\)", linea, re.IGNORECASE))
+            nombre = re.sub(r"\(\s*comprobar\s*\)", "", linea, flags=re.IGNORECASE)
+            nombre = _RE_MENCION.sub("", nombre)
             nombre = _RE_HASHTAG.sub("", nombre)
             nombre = re.sub(r"[*_`>|\[\]()]", " ", nombre)
             nombre = re.sub(r"^\s*([-+]|\d+[.)])\s*", "", nombre)
@@ -454,25 +478,14 @@ def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
             for h in handles:
                 if h.lower() not in vistos:
                     vistos.add(h.lower())
-                    cuentas_.append({"nombre": nombre, "handle": f"@{h}", "comprobar": False})
+                    cuentas_.append({"nombre": nombre, "handle": f"@{h}", "comprobar": comprobar})
         etiquetas += [f"#{t}" for t in _RE_HASHTAG.findall(linea)]
     return cuentas_, normalizar_hashtags(etiquetas)
 
 
-def cuentas_base(ruta: Path | None = None) -> list[dict]:
-    """Cuentas de la librería .md de Carlos (si está elegida) y las que vienen con la app
-    (recursos/cuentas_instagram.json). Las del .md mandan."""
-    salida, _ = leer_libreria()
-    try:
-        datos = json.loads(Path(ruta or RUTA_CUENTAS_BASE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return salida
-    for c in datos.get("cuentas", []) if isinstance(datos, dict) else []:
-        handle = normalizar_menciones([c.get("handle", "")])
-        if handle and handle[0].lower() not in {x["handle"].lower() for x in salida}:
-            salida.append({"nombre": str(c.get("nombre", "")).strip(), "handle": handle[0],
-                           "comprobar": bool(c.get("comprobar"))})
-    return salida
+def cuentas_base() -> list[dict]:
+    """Cuentas de la librería .md (la elegida o la que viene con la app)."""
+    return leer_libreria()[0]
 
 
 def anadir_cuentas(menciones: list[str]) -> list[str]:
@@ -692,7 +705,8 @@ def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=Non
     respuesta = cliente.messages.create(
         model=MODELO_CLAUDE,
         max_tokens=16000,
-        system=GUIA,
+        system=GUIA + (("\n\nCarlos's own guide (in Spanish). Where it differs from the rules "
+                        "above, follow it:\n\n" + guia) if (guia := leer_guia()) else ""),
         output_config={"effort": "medium",
                        "format": {"type": "json_schema", "schema": ESQUEMA}},
         messages=[{"role": "user", "content": contenido}],

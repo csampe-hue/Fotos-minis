@@ -130,11 +130,9 @@ def test_historias_y_exportar(tmp_path):
 
 
 def test_desplegable_de_menciones_con_libreria_y_nuevas(tmp_path, monkeypatch):
-    base = tmp_path / "cuentas.json"
-    base.write_text(json.dumps({"cuentas": [
-        {"nombre": "Warlord Games", "handle": "warlordgames", "comprobar": True},
-        {"nombre": "Victrix", "handle": "@victrixltd"}]}), encoding="utf-8")
-    monkeypatch.setattr(ig, "RUTA_CUENTAS_BASE", base)
+    base = tmp_path / "lib.md"
+    base.write_text("- Warlord Games: @warlordgames (comprobar)\n- Victrix: @victrixltd\n", encoding="utf-8")
+    monkeypatch.setenv("FOTOS_MINIS_LIBRERIA_IG", str(base))
     opciones = dict((v, k) for k, v in ig.catalogo_menciones())
     assert opciones["@warlordgames"] == "Warlord Games · @warlordgames (comprobar)"
     assert opciones["@victrixltd"] == "Victrix · @victrixltd"
@@ -162,3 +160,12 @@ def test_libreria_md_se_lee_en_cada_consulta(tmp_path, monkeypatch):
     md.write_text(md.read_text(encoding="utf-8") + "- Footsore: @footsoreminiatures #footsore\n", encoding="utf-8")
     assert "@footsoreminiatures" in [v for _, v in ig.catalogo_menciones()]
     assert "#footsore" in ig.catalogo_hashtags()
+
+
+def test_libreria_y_guia_por_defecto(monkeypatch):
+    monkeypatch.delenv("FOTOS_MINIS_LIBRERIA_IG", raising=False)
+    assert ig.ruta_libreria() == ig.LIBRERIA_POR_DEFECTO
+    cuentas_, etiquetas = ig.leer_libreria()
+    assert {"nombre": "Warlord Games", "handle": "@warlordgames", "comprobar": True} in cuentas_
+    assert "#sampepainting" in etiquetas
+    assert "pintor y jugador" in ig.leer_guia()
