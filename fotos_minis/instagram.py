@@ -72,6 +72,15 @@ EPOCAS: dict[str, dict] = {
             ("Coral", "gregorian chant", "el comienzo del coro, ~15 s"),
         ],
     },
+    "japon": {
+        "nombre": "Japón feudal", "scifi": False,
+        "hashtags": ["#feudaljapan", "#samurai"],
+        "musica": [
+            ("Taiko", "taiko drums", "la entrada de tambores, ~15 s"),
+            ("Shakuhachi", "shakuhachi flute", "la melodía de flauta, ~15 s"),
+            ("Orquestal japonés", "japanese epic orchestral", "el crescendo, ~15 s"),
+        ],
+    },
     "renacimiento": {
         "nombre": "Tercios / s. XVI–XVII", "scifi": False,
         "hashtags": ["#pikeandshotte", "#tercios"],
@@ -110,7 +119,7 @@ EPOCAS: dict[str, dict] = {
     },
     "moderno": {
         "nombre": "Moderno / Vietnam", "scifi": False,
-        "hashtags": ["#moderwargaming", "#vietnamwar"],
+        "hashtags": ["#modernwargaming", "#vietnamwar"],
         "musica": [
             ("Rock de finales de los 60", "60s rock guitar", "el riff de guitarra, ~15 s"),
             ("Tensión cinematográfica", "tension cinematic", "la subida de tensión, ~15 s"),
@@ -141,6 +150,8 @@ EPOCAS: dict[str, dict] = {
 # se inventan: se escriben en el formulario y la app los recuerda (cuentas.json).
 JUEGOS: dict[str, dict] = {
     "boltaction": {"nombre": "Bolt Action", "hashtag": "#boltaction"},
+    "chainofcommand": {"nombre": "Chain of Command", "hashtag": "#chainofcommand"},
+    "testofhonour": {"nombre": "Test of Honour", "hashtag": "#testofhonour"},
     "saga": {"nombre": "SAGA", "hashtag": "#sagawargames"},
     "hailcaesar": {"nombre": "Hail Caesar", "hashtag": "#hailcaesar"},
     "pikeandshotte": {"nombre": "Pike & Shotte", "hashtag": "#pikeandshotte"},
@@ -447,12 +458,22 @@ def leer_guia(ruta: Path | None = None) -> str:
     return ""
 
 
+def _limpiar_md(texto: str) -> str:
+    texto = re.sub(r"[*_`>\[\]]", " ", texto)
+    texto = re.sub(r"^\s*([-+]|\d+[.)])\s+", "", texto)
+    return re.sub(r"\s+", " ", texto).strip(" :–—-,;/·|")
+
+
 def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
     """Lee la librería de hashtags y cuentas (el .md que mantiene Carlos) cada vez que se
     pide, para que los cambios en el fichero se vean sin tocar la app.
 
-    Devuelve (cuentas, hashtags): de cada línea con un @handle se toma como nombre el
-    texto que lo acompaña (p. ej. «- Warlord Games: @warlordgames» → «Warlord Games»)."""
+    Entiende los formatos de la librería:
+    - tablas «| @cuenta | Nombre | Notas |» (el nombre es la celda siguiente a la cuenta);
+    - listas separadas por «·» («@a · @b (nota)»), con la categoría del apartado como nombre;
+    - líneas «- Nombre: @cuenta».
+    Una cuenta con «comprobar» en su línea o celda sale marcada. Los hashtags se toman de
+    cualquier línea, salvo del apartado de retirados."""
     ruta = ruta if ruta is not None else ruta_libreria()
     if not ruta:
         return [], []
@@ -461,27 +482,47 @@ def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
     except (OSError, UnicodeDecodeError):
         return [], []
     cuentas_, etiquetas, vistos = [], [], set()
-    for linea in texto.splitlines():
-        if linea.lstrip().startswith("#") and not _RE_HASHTAG.match(linea.lstrip()):
-            continue                     # encabezado markdown («## Cuentas»)
-        handles = _RE_MENCION.findall(linea)
-        if handles:
-            comprobar = bool(re.search(r"\(\s*comprobar\s*\)", linea, re.IGNORECASE))
-            nombre = re.sub(r"\(\s*comprobar\s*\)", "", linea, flags=re.IGNORECASE)
-            nombre = _RE_MENCION.sub("", nombre)
-            nombre = _RE_HASHTAG.sub("", nombre)
-            nombre = re.sub(r"[*_`>|\[\]()]", " ", nombre)
-            nombre = re.sub(r"^\s*([-+]|\d+[.)])\s*", "", nombre)
-            nombre = re.sub(r"\s+", " ", nombre).strip(" :–—-,;/·")
-            if len(handles) > 1 or len(nombre) > 50:
-                nombre = ""
-            for h in handles:
-                if h.lower() not in vistos:
-                    vistos.add(h.lower())
-                    cuentas_.append({"nombre": nombre, "handle": f"@{h}", "comprobar": comprobar})
-        etiquetas += [f"#{t}" for t in _RE_HASHTAG.findall(linea)]
-    return cuentas_, normalizar_hashtags(etiquetas)
+    apartado, retirados = "", False
 
+    def anadir(handle: str, nombre: str, comprobar: bool):
+        if handle.lower() != CUENTA.lstrip("@").lower() and handle.lower() not in vistos:
+            vistos.add(handle.lower())
+            cuentas_.append({"nombre": nombre[:60], "handle": f"@{handle}", "comprobar": comprobar})
+
+    for linea in texto.splitlines():
+        bruta = linea.strip()
+        titulo = re.match(r"^#{1,6}\s+(.*)$", bruta)
+        if titulo:                           # encabezado markdown («### 2.1 Fabricantes»)
+            apartado = re.sub(r"^[\d.]+\s*", "", titulo.group(1)).split("—")[0].strip()
+            retirados = "retirad" in apartado.lower()
+            continue
+        if retirados:
+            continue
+        if bruta.startswith("|"):
+            celdas = [c.strip() for c in bruta.strip("|").split("|")]
+            for k, celda in enumerate(celdas):
+                m = re.fullmatch(r"\**@([A-Za-z0-9._]{1,30})\**", celda)
+                if m:
+                    nombre = _limpiar_md(celdas[k + 1]) if k + 1 < len(celdas) else ""
+                    anadir(m.group(1), nombre, "comprobar" in bruta.lower())
+        elif _RE_MENCION.search(bruta) and (bruta[:1] in "-*+@" or " · " in bruta):
+            partes = [p for p in re.split(r"\s+·\s+", bruta)]
+            varias = len(partes) > 1
+            sub = re.match(r"^[-+]\s*\*\*([^*]+)\*\*", bruta)       # «- **Histórico:** …»
+            categoria = _limpiar_md(sub.group(1)) if sub else apartado
+            for parte in partes:
+                for h in _RE_MENCION.findall(parte):
+                    if varias or len(_RE_MENCION.findall(parte)) > 1:
+                        nombre = categoria
+                    else:
+                        nombre = _limpiar_md(_RE_HASHTAG.sub("", _RE_MENCION.sub("", re.sub(
+                            r"\([^)]*\)", "", parte))))
+                        if not nombre or len(nombre) > 50:
+                            nombre = categoria
+                    anadir(h, nombre, "comprobar" in parte.lower())
+        if not bruta.startswith("|"):        # en las tablas sólo hay ejemplos de otras cuentas
+            etiquetas += [f"#{t.lower()}" for t in _RE_HASHTAG.findall(bruta)]
+    return cuentas_, normalizar_hashtags(etiquetas)
 
 def cuentas_base() -> list[dict]:
     """Cuentas de la librería .md (la elegida o la que viene con la app)."""

@@ -166,6 +166,40 @@ def test_libreria_y_guia_por_defecto(monkeypatch):
     monkeypatch.delenv("FOTOS_MINIS_LIBRERIA_IG", raising=False)
     assert ig.ruta_libreria() == ig.LIBRERIA_POR_DEFECTO
     cuentas_, etiquetas = ig.leer_libreria()
-    assert {"nombre": "Warlord Games", "handle": "@warlordgames", "comprobar": True} in cuentas_
-    assert "#sampepainting" in etiquetas
-    assert "pintor y jugador" in ig.leer_guia()
+    por_handle = {c["handle"]: c for c in cuentas_}
+    assert len(cuentas_) > 150 and "@sampepainting" not in por_handle
+    assert por_handle["@warlordgames"]["nombre"] == "Warlord Games"
+    assert por_handle["@vallejominiatures"]["comprobar"]
+    assert "#sampepainting" in etiquetas and "#sagagame" not in etiquetas    # retirado
+    assert ig.menciones_recordadas("Victrix") == ["@victrixlimited"]
+    assert ig.leer_guia()
+
+
+def test_formatos_de_la_libreria(tmp_path):
+    md = tmp_path / "lib.md"
+    md.write_text(
+        "# Librería — @sampepainting\n"
+        "Fuente: lista de seguidos de @alguien (prosa, no cuenta).\n"
+        "### 2.1 Fabricantes\n"
+        "| Cuenta | Nombre | Notas |\n|---|---|---|\n"
+        "| @warlordgames | Warlord Games | Bolt Action |\n"
+        "| **Patrón** | @otra_en_prosa publica 18 hashtags |\n"
+        "### 2.4 Escenografía y terreno\n"
+        "@sarissaprecision (MDF) · @make_it_epic (peanas épicas)\n"
+        "### 2.5 Pinturas\n"
+        "@vallejominiatures (comprobar que es la oficial) · @scale75\n"
+        "### 2.9 Pintores\n"
+        "- **Histórico:** @wargame_torino (28mm WWII) · @sagas_of_history\n"
+        "### Retirados\n- #sagagame → #sagawargames\n",
+        encoding="utf-8")
+    cuentas_, etiquetas = ig.leer_libreria(md)
+    assert [(c["handle"], c["nombre"], c["comprobar"]) for c in cuentas_] == [
+        ("@warlordgames", "Warlord Games", False),
+        ("@sarissaprecision", "Escenografía y terreno", False),
+        ("@make_it_epic", "Escenografía y terreno", False),
+        ("@vallejominiatures", "Pinturas", True),
+        ("@scale75", "Pinturas", False),
+        ("@wargame_torino", "Histórico", False),
+        ("@sagas_of_history", "Histórico", False),
+    ]
+    assert etiquetas == []
