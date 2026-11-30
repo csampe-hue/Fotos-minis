@@ -253,7 +253,9 @@ que la skill «sampepainting-post»:
   procesadas» de las últimas 24 h). La vista previa las muestra numeradas en el orden de
   publicación; pulsando una se mueve con ◀ ▶ o se quita. Como mucho 20 (límite de Instagram).
 - **Datos**: miniatura, fabricante, época, reglamento, ejército, técnicas, pintura y si es
-  trabajo en curso.
+  trabajo en curso. El desplegable de reglamentos se filtra por la época elegida («Ver todos los
+  reglamentos» quita el filtro). Incluye los de la librería .md; un hashtag nuevo en su
+  apartado «Reglamentos» aparece solo.
 - **Texto en inglés** (hook de ≤125 caracteres, contexto de mesa y época, técnica y una
   pregunta). Lo redacta **Claude Code** de tu ordenador (`claude -p`, con la sesión de tu
   suscripción: no hace falta clave de API) mirando las fotos y siguiendo la guía. Si hay una

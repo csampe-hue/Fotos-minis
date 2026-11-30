@@ -392,6 +392,10 @@ CSS = """
 #cabecera h1 { margin: 0 0 2px; font-size: 1.45rem; }
 #cabecera p { margin: 0; opacity: .75; }
 #boton-cerrar, #boton-inicio { align-self: center; }
+#fila-carrusel { align-items: stretch; }
+#vista-carrusel .grid-wrap { overflow-x: auto; }
+#info-carrusel { flex: 3 1 260px !important; }
+#info-carrusel p { margin: 6px 0 0; font-size: 13px; }
 #inicio { max-width: 980px; margin: 6vh auto 0; }
 #inicio h2 { text-align: center; }
 .opcion-inicio { min-height: 220px !important; font-size: 1.25rem !important; white-space: pre-line !important;
