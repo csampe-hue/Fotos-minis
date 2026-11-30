@@ -746,8 +746,7 @@ def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=Non
     respuesta = cliente.messages.create(
         model=MODELO_CLAUDE,
         max_tokens=16000,
-        system=GUIA + (("\n\nCarlos's own guide (in Spanish). Where it differs from the rules "
-                        "above, follow it:\n\n" + guia) if (guia := leer_guia()) else ""),
+        system=_sistema(),
         output_config={"effort": "medium",
                        "format": {"type": "json_schema", "schema": ESQUEMA}},
         messages=[{"role": "user", "content": contenido}],
@@ -755,35 +754,140 @@ def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=Non
     if respuesta.stop_reason == "refusal":
         raise RuntimeError("Claude no ha redactado el texto.")
     texto = next(b.text for b in respuesta.content if b.type == "text")
-    r = json.loads(texto)
+    return _publicacion_de(d, json.loads(texto), len(fotos), "Claude (API)")
+
+
+# --------------------------------------------------------------------------- #
+# Texto con Claude Code (la suscripción de Carlos, sin clave de API)
+# --------------------------------------------------------------------------- #
+
+def _sistema() -> str:
+    guia = leer_guia()
+    return GUIA + (("\n\nCarlos's own guide (in Spanish). Where it differs from the rules "
+                    "above, follow it:\n\n" + guia) if guia else "")
+
+
+def buscar_claude_code() -> str | None:
+    """Ruta del programa «claude» (Claude Code). La app abierta desde el Dock no hereda el
+    PATH de la Terminal, así que se buscan también las rutas de instalación habituales y,
+    en último caso, se pregunta al shell de inicio de sesión."""
+    import shutil
+    import subprocess
+    if os.environ.get("FOTOS_MINIS_CLAUDE"):
+        return os.environ["FOTOS_MINIS_CLAUDE"]
+    encontrado = shutil.which("claude")
+    if encontrado:
+        return encontrado
+    casa = Path.home()
+    for c in (casa / ".local/bin/claude", casa / ".claude/local/claude", Path("/opt/homebrew/bin/claude"),
+              Path("/usr/local/bin/claude"), casa / ".npm-global/bin/claude"):
+        if c.is_file() and os.access(c, os.X_OK):
+            return str(c)
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    try:
+        r = subprocess.run([shell, "-lic", "command -v claude"], capture_output=True, text=True, timeout=10)
+        ruta = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+        if ruta and Path(ruta).is_file():
+            return ruta
+    except (OSError, subprocess.SubprocessError, IndexError):
+        pass
+    return None
+
+
+def caption_claude_code(d: Datos, fotos: list[str], anteriores: str = "", ejecutable: str | None = None,
+                        ejecutar=None, timeout: int = 300) -> Publicacion:
+    """Redacta el texto con Claude Code en modo no interactivo («claude -p»), con la sesión
+    de la suscripción del usuario. Las fotos se pasan como JPEG reducidos en una carpeta
+    temporal que Claude sólo puede leer. Lanza excepción si no se puede."""
+    import subprocess
+    import tempfile
+    ejecutable = ejecutable or buscar_claude_code()
+    if not ejecutable:
+        raise FileNotFoundError("no encuentro Claude Code (el programa «claude»)")
+    ejecutar = ejecutar or subprocess.run
+    with tempfile.TemporaryDirectory(prefix="fotos_minis_ig_") as tmp:
+        rutas = []
+        for i, f in enumerate(fotos[:6], 1):
+            im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
+            im.thumbnail((1568, 1568))
+            r = Path(tmp) / f"foto_{i:02d}.jpg"
+            im.save(r, "JPEG", quality=88)
+            rutas.append(str(r))
+        pedido = ("Look at these photos first (read each file):\n" + "\n".join(rutas) + "\n\n"
+                  + _pedido(d, len(fotos), anteriores)
+                  + "\n\nReturn only the JSON object with the requested fields.")
+        orden = [ejecutable, "-p", pedido, "--output-format", "json",
+                 "--json-schema", json.dumps(ESQUEMA), "--append-system-prompt", _sistema(),
+                 "--tools", "Read", "--allowedTools", "Read", "--add-dir", tmp,
+                 "--permission-mode", "dontAsk"]
+        r = ejecutar(orden, capture_output=True, text=True, timeout=timeout, cwd=tmp)
+    if r.returncode != 0:
+        detalle = (r.stderr or r.stdout or "").strip().splitlines()
+        raise RuntimeError(detalle[-1][:200] if detalle else f"Claude Code terminó con código {r.returncode}")
+    salida = json.loads(r.stdout)
+    if salida.get("is_error"):
+        raise RuntimeError(str(salida.get("result", "error de Claude Code"))[:200])
+    datos = salida.get("structured_output")
+    if not isinstance(datos, dict):
+        texto = str(salida.get("result", ""))
+        m = re.search(r"\{.*\}", texto, re.DOTALL)
+        if not m:
+            raise RuntimeError("Claude Code no devolvió el texto")
+        datos = json.loads(m.group(0))
+    return _publicacion_de(d, datos, len(fotos), "Claude Code")
+
+
+def _publicacion_de(d: Datos, r: dict, n_fotos: int, origen: str) -> Publicacion:
     etiquetas = hashtags(d)
-    hook = r["hook"].strip()
+    hook = str(r["hook"]).strip()
     aviso = f"El hook tiene {len(hook)} caracteres (máximo {LIMITE_HOOK})." if len(hook) > LIMITE_HOOK else ""
-    texto = componer_texto(hook, r["body"], r["question"])
-    caption = unir_caption(texto, d.menciones, etiquetas)
-    titulos = [t.strip().upper() for t in r["story_titles"] if t.strip()][:5]
-    return Publicacion(hook=hook, caption=caption, alt_text=r["alt_text"].strip(), hashtags=etiquetas,
-                       musica=musica(d.epoca), formato=r["format"].strip() or formato_publicacion(len(fotos)),
-                       titulos_historia=titulos or [(d.ejercito or d.miniatura).upper()],
-                       pregunta=r["question"].strip(), origen="Claude", aviso=aviso, texto=texto)
+    texto = componer_texto(hook, list(r.get("body") or []), str(r.get("question", "")))
+    titulos = [str(t).strip().upper() for t in (r.get("story_titles") or []) if str(t).strip()][:5]
+    return Publicacion(hook=hook, caption=unir_caption(texto, d.menciones, etiquetas),
+                       alt_text=str(r.get("alt_text", "")).strip(), hashtags=etiquetas,
+                       musica=musica(d.epoca), formato=str(r.get("format", "")).strip() or formato_publicacion(n_fotos),
+                       titulos_historia=titulos or [(d.ejercito or d.miniatura or "NEW ON THE TABLE").upper()],
+                       pregunta=str(r.get("question", "")).strip(), origen=origen, aviso=aviso, texto=texto)
+
+
+def prompt_para_claude_ai(d: Datos, n_fotos: int, anteriores: str = "") -> str:
+    """Prompt listo para pegar en claude.ai (adjuntando las fotos) cuando no hay Claude Code.
+    Pide sólo el texto: las menciones y los hashtags los pone la app."""
+    return "\n\n".join([
+        _sistema(),
+        "---",
+        _pedido(d, n_fotos, anteriores),
+        "I am attaching the photos. Reply ONLY with the caption text in English, ready to paste: "
+        "the hook on the first line, then the body paragraphs and the question, separated by blank "
+        "lines. No mentions, no hashtags, no alt text, no comments before or after.",
+    ])
+
+
+def hay_clave_api() -> bool:
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
 
 def preparar(d: Datos, fotos: list[str], usar_claude: bool = True, anteriores: str = "") -> Publicacion:
-    """Texto con Claude si se puede; si no, con plantilla (y lo dice en ``aviso``)."""
-    if usar_claude and fotos and hay_claude():
+    """Texto con Claude si se puede; si no, con plantilla (y lo dice en ``aviso``).
+
+    Orden: la API de Anthropic sólo si hay una clave definida; si no, Claude Code de este
+    ordenador (con la suscripción, sin coste aparte); si falla, plantilla y la app ofrece
+    copiar un prompt para claude.ai."""
+    fallos = []
+    if usar_claude and fotos:
+        if hay_clave_api() and hay_claude():
+            try:
+                return caption_claude(d, fotos, anteriores)
+            except Exception as e:  # noqa: BLE001
+                fallos.append(f"API: {e}")
         try:
-            return caption_claude(d, fotos, anteriores)
-        except Exception as e:  # noqa: BLE001 - sin credenciales, sin red, etc.
-            p = caption_plantilla(d, len(fotos))
-            motivo = str(e)
-            if "authentication" in motivo.lower() or "api_key" in motivo.lower():
-                motivo = ("no hay clave de la API de Anthropic: define ANTHROPIC_API_KEY "
-                          "o ejecuta «ant auth login»")
-            p.aviso = f"No se pudo usar Claude ({motivo}); texto hecho con plantilla."
-            return p
+            return caption_claude_code(d, fotos, anteriores)
+        except Exception as e:  # noqa: BLE001 - sin Claude Code, sin sesión, tiempo agotado…
+            fallos.append(str(e))
     p = caption_plantilla(d, len(fotos))
-    if usar_claude and not hay_claude():
-        p.aviso = "Falta el paquete «anthropic»; texto hecho con plantilla."
+    if fallos:
+        p.aviso = ("No se pudo usar Claude (" + "; ".join(fallos) + "). Texto hecho con plantilla: "
+                   "pulsa «Copiar prompt para claude.ai» para redactarlo allí.")
     return p
 
 

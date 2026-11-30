@@ -216,8 +216,12 @@ def construir(carpeta_fotos: Callable[[], Path]):
             notas = gr.Textbox(label="Notas para el texto (opcional)", lines=2,
                                placeholder="Un dato, una anécdota de partida…")
             usar_claude = gr.Checkbox(label="Redactar el texto con Claude (mira las fotos)", value=True,
-                                      info="Necesita la clave de la API de Anthropic; si no, usa una plantilla.")
+                                      info="Usa Claude Code de este ordenador con tu suscripción (sin clave "
+                                           "de API). Si no está, usa una plantilla.")
             b_preparar = gr.Button("Preparar publicación", variant="primary")
+            b_prompt = gr.Button("Copiar prompt para claude.ai", size="sm")
+            gr.Markdown("Alternativa sin Claude Code: copia el prompt, pégalo en claude.ai adjuntando las "
+                        "fotos y pega la respuesta en el cuadro «Texto».", elem_classes="nota-pequena")
             with gr.Accordion("Librería de hashtags y cuentas (.md)", open=False):
                 gr.Markdown("Por defecto se usa la que viene con la app (`recursos/instagram/`). Puedes "
                             "elegir otro .md; déjalo vacío para volver a la de la app. Se vuelve a leer cada "
@@ -380,6 +384,14 @@ def construir(carpeta_fotos: Callable[[], Path]):
         ig.recordar_cuentas(fab, menc)
         return cap
 
+    def copiar_prompt(lista, *valores):
+        d = _datos(*valores)
+        prompt = ig.prompt_para_claude_ai(d, len(_fotos(lista)), ig.captions_anteriores(carpeta_fotos()))
+        copiado = copiar_portapapeles(prompt)
+        webbrowser.open("https://claude.ai/new")
+        gr.Info("Prompt copiado. En claude.ai: adjunta las fotos, pega el prompt y copia la respuesta al "
+                "cuadro «Texto»." if copiado else "claude.ai abierto, pero no se pudo copiar el prompt.")
+
     def abrir_instagram(cap, ya, fab, *sel):
         if not (cap or "").strip():
             raise gr.Error("Primero prepara la publicación.")
@@ -428,6 +440,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_preparar.click(preparar, [fotos, usar_claude, menciones_chk, menciones_nuevas, *campos],
                      [aviso, formato, texto, info_hook, tags_auto, tags_pref, tags_mano, caption, info_tags, alt, musica,
                       titulos, subtitulo, galeria, instrucciones, pregunta, guardado, menciones_chk])
+    b_prompt.click(copiar_prompt, [fotos, *campos], None)
     b_historias.click(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria)
     datos_registro = [registrado, fabricante, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
     b_instagram.click(abrir_instagram, [caption, *datos_registro], registrado, js=COPIAR_JS_VARIOS)

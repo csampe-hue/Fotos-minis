@@ -255,8 +255,11 @@ que la skill «sampepainting-post»:
 - **Datos**: miniatura, fabricante, época, reglamento, ejército, técnicas, pintura y si es
   trabajo en curso.
 - **Texto en inglés** (hook de ≤125 caracteres, contexto de mesa y época, técnica y una
-  pregunta). Lo redacta Claude mirando las fotos si hay credenciales de la API de Anthropic
-  (`ANTHROPIC_API_KEY` o `ant auth login`); si no, una plantilla. Siempre se puede editar.
+  pregunta). Lo redacta **Claude Code** de tu ordenador (`claude -p`, con la sesión de tu
+  suscripción: no hace falta clave de API) mirando las fotos y siguiendo la guía. Si hay una
+  `ANTHROPIC_API_KEY` definida se usa la API en su lugar. Si no hay Claude Code, se usa una
+  plantilla y el botón «Copiar prompt para claude.ai» copia un prompt listo: se pega en
+  claude.ai adjuntando las fotos y la respuesta se pega en «Texto». Siempre se puede editar.
   Para no repetirse, Claude ve los hooks y preguntas de las últimas publicaciones guardadas.
 - **Menciones**: desplegable con las cuentas de la librería y las ya usadas (se marcan solas
   las del fabricante). Una cuenta nueva se escribe en el mismo desplegable y queda guardada
