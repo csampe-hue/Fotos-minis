@@ -38,6 +38,52 @@ def _fotos(ficheros) -> list[str]:
     return salida
 
 
+MAX_CARRUSEL = 20   # límite de Instagram por carrusel
+
+
+def anadir_fotos(lista: list[str], nuevas) -> list[str]:
+    """Suma fotos al final del carrusel, sin repetir y sin pasar del límite."""
+    lista = list(lista or [])
+    for r in _fotos(nuevas):
+        if r not in lista and len(lista) < MAX_CARRUSEL:
+            lista.append(r)
+    return lista
+
+
+def mover_foto(lista: list[str], i: int | None, paso: int) -> tuple[list[str], int | None]:
+    lista = list(lista or [])
+    if i is None or not 0 <= i < len(lista):
+        return lista, i
+    j = max(0, min(len(lista) - 1, i + paso))
+    lista.insert(j, lista.pop(i))
+    return lista, j
+
+
+def quitar_foto(lista: list[str], i: int | None) -> tuple[list[str], int | None]:
+    lista = list(lista or [])
+    if i is None or not 0 <= i < len(lista):
+        return lista, None
+    lista.pop(i)
+    return lista, (min(i, len(lista) - 1) if lista else None)
+
+
+def vista_carrusel(lista: list[str], i: int | None = None):
+    """Galería numerada y resumen del carrusel."""
+    items = [(r, f"{k}" + (" · elegida" if k - 1 == i else "")) for k, r in enumerate(lista or [], 1)]
+    n = len(items)
+    if not n:
+        info = "Sin fotos."
+    else:
+        info = f"{ig.formato_publicacion(n)}."
+        if i is not None and 0 <= i < n:
+            info += f" Elegida la **{i + 1}**: muévela con ◀ ▶ o quítala."
+        else:
+            info += " Pulsa una foto para elegirla."
+        if n >= MAX_CARRUSEL:
+            info += f" Instagram admite como mucho {MAX_CARRUSEL}."
+    return gr.update(value=items, selected_index=i), info
+
+
 def ultimas_procesadas(carpeta: Path, horas: float = 24, maximo: int = 10) -> list[str]:
     """Fotos guardadas en la carpeta de resultados en las últimas ``horas``, de la más
     antigua a la más reciente (el orden en que se procesaron)."""
@@ -140,10 +186,20 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 "Instagram; la app te deja el texto copiado y todo guardado en una carpeta.")
     with gr.Row(equal_height=False):
         with gr.Column(scale=1, min_width=360):
-            fotos = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
-                            label="Fotos (en el orden del carrusel; arrástralas para ordenarlas)",
-                            allow_reordering=True, height=190)
-            b_ultimas = gr.Button("Traer las últimas procesadas (24 h)", size="sm")
+            subir = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
+                            label="Añadir fotos al carrusel (se suman a las que ya hay)", height=110)
+            b_ultimas = gr.Button("Añadir las últimas procesadas (24 h)", size="sm")
+            vista = gr.Gallery(label="Carrusel (en orden de publicación; pulsa una foto para moverla o quitarla)",
+                               columns=4, height=260, object_fit="cover", allow_preview=False,
+                               elem_id="vista-carrusel")
+            with gr.Row():
+                b_antes = gr.Button("◀ Antes", size="sm", min_width=60)
+                b_despues = gr.Button("Después ▶", size="sm", min_width=60)
+                b_quitar = gr.Button("Quitar", size="sm", variant="stop", min_width=60)
+                b_vaciar = gr.Button("Vaciar", size="sm", min_width=60)
+            info_carrusel = gr.Markdown("Sin fotos.")
+            fotos = gr.State([])
+            elegida = gr.State(None)
             miniatura = gr.Textbox(label="Miniatura", placeholder="p. ej. Late Roman cavalry, Gaesatae warband…")
             fabricante = gr.Textbox(label="Fabricante o escultor", placeholder="p. ej. Footsore")
             with gr.Row():
@@ -160,8 +216,12 @@ def construir(carpeta_fotos: Callable[[], Path]):
             notas = gr.Textbox(label="Notas para el texto (opcional)", lines=2,
                                placeholder="Un dato, una anécdota de partida…")
             usar_claude = gr.Checkbox(label="Redactar el texto con Claude (mira las fotos)", value=True,
-                                      info="Necesita la clave de la API de Anthropic; si no, usa una plantilla.")
+                                      info="Usa Claude Code de este ordenador con tu suscripción (sin clave "
+                                           "de API). Si no está, usa una plantilla.")
             b_preparar = gr.Button("Preparar publicación", variant="primary")
+            b_prompt = gr.Button("Copiar prompt para claude.ai", size="sm")
+            gr.Markdown("Alternativa sin Claude Code: copia el prompt, pégalo en claude.ai adjuntando las "
+                        "fotos y pega la respuesta en el cuadro «Texto».", elem_classes="nota-pequena")
             with gr.Accordion("Librería de hashtags y cuentas (.md)", open=False):
                 gr.Markdown("Por defecto se usa la que viene con la app (`recursos/instagram/`). Puedes "
                             "elegir otro .md; déjalo vacío para volver a la de la app. Se vuelve a leer cada "
@@ -238,12 +298,31 @@ def construir(carpeta_fotos: Callable[[], Path]):
         elegida = elegir_md()
         return cambiar_libreria(elegida) if elegida else gr.skip()
 
-    def traer_ultimas():
+    def traer_ultimas(lista):
         rutas = ultimas_procesadas(carpeta_fotos())
         if not rutas:
             gr.Info("No hay fotos procesadas en las últimas 24 horas en la carpeta de guardado.")
-            return gr.skip()
-        return rutas
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+        lista = anadir_fotos(lista, rutas)
+        return (lista, None, *vista_carrusel(lista))
+
+    def al_subir(lista, nuevas):
+        if not nuevas:
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip()
+        lista = anadir_fotos(lista, nuevas)
+        return (lista, None, *vista_carrusel(lista), None)     # vacía el cuadro de subida
+
+    def elegir(lista, evt: gr.SelectData):
+        i = evt.index if isinstance(evt.index, int) else None
+        return i, vista_carrusel(lista, i)[1]
+
+    def mover(lista, i, paso):
+        lista, i = mover_foto(lista, i, paso)
+        return (lista, i, *vista_carrusel(lista, i))
+
+    def quitar(lista, i):
+        lista, i = quitar_foto(lista, i)
+        return (lista, i, *vista_carrusel(lista, i))
 
     def marcar_del_fabricante(fab, marcadas):
         recordadas = ig.menciones_recordadas(fab)
@@ -305,6 +384,14 @@ def construir(carpeta_fotos: Callable[[], Path]):
         ig.recordar_cuentas(fab, menc)
         return cap
 
+    def copiar_prompt(lista, *valores):
+        d = _datos(*valores)
+        prompt = ig.prompt_para_claude_ai(d, len(_fotos(lista)), ig.captions_anteriores(carpeta_fotos()))
+        copiado = copiar_portapapeles(prompt)
+        webbrowser.open("https://claude.ai/new")
+        gr.Info("Prompt copiado. En claude.ai: adjunta las fotos, pega el prompt y copia la respuesta al "
+                "cuadro «Texto»." if copiado else "claude.ai abierto, pero no se pudo copiar el prompt.")
+
     def abrir_instagram(cap, ya, fab, *sel):
         if not (cap or "").strip():
             raise gr.Error("Primero prepara la publicación.")
@@ -335,7 +422,14 @@ def construir(carpeta_fotos: Callable[[], Path]):
 
     juego.change(lambda j: gr.update(visible=j == "otro"), juego, juego_otro, queue=False)
     fabricante.blur(marcar_del_fabricante, [fabricante, menciones_chk], menciones_chk, queue=False)
-    b_ultimas.click(traer_ultimas, None, fotos)
+    carrusel = [fotos, elegida, vista, info_carrusel]
+    subir.upload(al_subir, [fotos, subir], [*carrusel, subir])
+    b_ultimas.click(traer_ultimas, fotos, carrusel)
+    vista.select(elegir, fotos, [elegida, info_carrusel], queue=False)
+    b_antes.click(lambda l, i: mover(l, i, -1), [fotos, elegida], carrusel, queue=False)
+    b_despues.click(lambda l, i: mover(l, i, 1), [fotos, elegida], carrusel, queue=False)
+    b_quitar.click(quitar, [fotos, elegida], carrusel, queue=False)
+    b_vaciar.click(lambda: ([], None, *vista_carrusel([])), None, carrusel, queue=False)
     texto.input(_info_hook, texto, info_hook, queue=False, show_progress="hidden")
     menciones_chk.change(guardar_nuevas, menciones_chk, menciones_chk, queue=False)
     for c in seleccion:
@@ -346,6 +440,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_preparar.click(preparar, [fotos, usar_claude, menciones_chk, menciones_nuevas, *campos],
                      [aviso, formato, texto, info_hook, tags_auto, tags_pref, tags_mano, caption, info_tags, alt, musica,
                       titulos, subtitulo, galeria, instrucciones, pregunta, guardado, menciones_chk])
+    b_prompt.click(copiar_prompt, [fotos, *campos], None)
     b_historias.click(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria)
     datos_registro = [registrado, fabricante, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
     b_instagram.click(abrir_instagram, [caption, *datos_registro], registrado, js=COPIAR_JS_VARIOS)

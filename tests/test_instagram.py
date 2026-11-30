@@ -102,15 +102,47 @@ def test_caption_con_claude_simulado(tmp_path):
 
     d = ig.Datos(miniatura="Gaesatae", epoca="antiguedad", juego="hailcaesar", menciones=["@victrixltd"])
     p = ig.caption_claude(d, [_foto(tmp_path)], cliente=Cliente())
-    assert p.origen == "Claude" and p.titulos_historia == ["THE WARBAND", "THE SPEAR"]
+    assert p.origen == "Claude (API)" and p.titulos_historia == ["THE WARBAND", "THE SPEAR"]
     assert "Woad or no woad?\n\n@victrixltd\n\n#hailcaesar" in p.caption
 
 
 def test_sin_claude_usa_plantilla(tmp_path, monkeypatch):
-    monkeypatch.setattr(ig, "caption_claude", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("sin clave")))
-    monkeypatch.setattr(ig, "hay_claude", lambda: True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr(ig, "caption_claude", lambda *a, **k: pytest.fail("sin clave no se usa la API"))
+    monkeypatch.setattr(ig, "caption_claude_code",
+                        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("no encuentro Claude Code")))
     p = ig.preparar(ig.Datos(miniatura="Tercio"), [_foto(tmp_path)])
-    assert p.origen == "plantilla" and "sin clave" in p.aviso
+    assert p.origen == "plantilla" and "no encuentro Claude Code" in p.aviso and "claude.ai" in p.aviso
+
+
+def test_caption_con_claude_code_simulado(tmp_path):
+    vistas = {}
+
+    class Resultado:
+        returncode = 0
+        stderr = ""
+        stdout = json.dumps({"type": "result", "is_error": False, "structured_output": {
+            "hook": "Tercio pikemen, ready to push.", "body": ["My first tercio."], "question": "Pike or shot?",
+            "alt_text": "Painted pikemen.", "story_titles": ["the tercio"], "format": "single photo"}})
+
+    def ejecutar(orden, **kw):
+        vistas["orden"] = orden
+        carpeta = orden[orden.index("--add-dir") + 1]
+        vistas["fotos"] = sorted(p.name for p in __import__("pathlib").Path(carpeta).glob("*.jpg"))
+        return Resultado()
+
+    d = ig.Datos(miniatura="Tercio", menciones=["@playmotercios"], juego="pikeandshotte", epoca="renacimiento")
+    p = ig.caption_claude_code(d, [_foto(tmp_path)], ejecutable="claude", ejecutar=ejecutar)
+    orden = vistas["orden"]
+    assert orden[:2] == ["claude", "-p"] and "--json-schema" in orden and orden[orden.index("--tools") + 1] == "Read"
+    assert vistas["fotos"] == ["foto_01.jpg"]
+    assert p.origen == "Claude Code" and "Pike or shot?\n\n@playmotercios\n\n#pikeandshotte" in p.caption
+
+
+def test_prompt_para_claude_ai():
+    texto = ig.prompt_para_claude_ai(ig.Datos(miniatura="Gaesatae", ejercito="Gallic army"), 3)
+    assert "Gaesatae" in texto and "Photos attached: 3" in texto and "No mentions, no hashtags" in texto
 
 
 def test_historias_y_exportar(tmp_path):
@@ -203,3 +235,19 @@ def test_formatos_de_la_libreria(tmp_path):
         ("@sagas_of_history", "Histórico", False),
     ]
     assert etiquetas == []
+
+
+def test_carrusel_se_suma_ordena_y_quita():
+    pytest.importorskip("gradio")
+    from fotos_minis import publicar_ui as ui
+    lista = ui.anadir_fotos([], ["a.jpg", "b.png"])
+    lista = ui.anadir_fotos(lista, ["c.jpg", "a.jpg", "nota.txt"])          # se suman, sin repetir
+    assert lista == ["a.jpg", "b.png", "c.jpg"]
+    lista, i = ui.mover_foto(lista, 2, -1)
+    assert lista == ["a.jpg", "c.jpg", "b.png"] and i == 1
+    lista, i = ui.mover_foto(lista, 0, -1)                                    # ya es la primera
+    assert lista[0] == "a.jpg" and i == 0
+    lista, i = ui.quitar_foto(lista, 2)
+    assert lista == ["a.jpg", "c.jpg"] and i == 1
+    muchas = ui.anadir_fotos([], [f"{k}.jpg" for k in range(30)])
+    assert len(muchas) == ui.MAX_CARRUSEL
