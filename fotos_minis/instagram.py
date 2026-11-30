@@ -1161,6 +1161,71 @@ def instrucciones_historia(menciones: list[str], pregunta: str, musica_elegida: 
 
 
 # --------------------------------------------------------------------------- #
+# Registro de publicaciones (lo ya publicado, con su enlace)
+# --------------------------------------------------------------------------- #
+
+REGISTRO_POR_DEFECTO = Path(__file__).resolve().parent.parent / "recursos" / "instagram" / "registro-publicaciones.json"
+
+
+def ruta_registro() -> Path:
+    return ruta_cuentas().with_name("registro_publicaciones.json")
+
+
+def _leer_lista(ruta: Path) -> list[dict]:
+    try:
+        datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [e for e in datos if isinstance(e, dict)] if isinstance(datos, list) else []
+
+
+def leer_registro() -> list[dict]:
+    """Publicaciones registradas, de la más reciente a la más antigua. Incluye las que trae la
+    app (la primera, Onna Bugeisha) aunque el registro del usuario aún no exista."""
+    por_id: dict[str, dict] = {}
+    for e in _leer_lista(REGISTRO_POR_DEFECTO) + _leer_lista(ruta_registro()):
+        clave = str(e.get("id") or f"{e.get('fecha', '')}-{e.get('titulo', '')}")
+        por_id[clave] = {**e, "id": clave}
+    return sorted(por_id.values(), key=lambda e: (str(e.get("fecha", "")), str(e.get("id", ""))), reverse=True)
+
+
+def anadir_al_registro(titulo: str, juego: str, formato: str, enlace: str = "", caption: str = "",
+                       hoy: date | None = None) -> dict:
+    """Añade (o actualiza, si coincide fecha y título) una publicación al registro del usuario."""
+    enlace = (enlace or "").strip()
+    if enlace and not enlace.startswith("https://"):
+        raise ValueError("El enlace debe empezar por https://")
+    fecha = (hoy or date.today()).isoformat()
+    titulo = (titulo or "").strip() or "Sin título"
+    base = re.sub(r"[^\w]+", "-", _sin_acentos(titulo).lower()).strip("-") or "publicacion"
+    entrada = {"id": f"{fecha}-{base}", "fecha": fecha, "titulo": titulo, "juego": (juego or "").strip(),
+               "formato": (formato or "").strip(), "enlace": enlace, "caption": caption or ""}
+    propias = [e for e in _leer_lista(ruta_registro()) if e.get("id") != entrada["id"]]
+    propias.append(entrada)
+    p = ruta_registro()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(propias, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(p)
+    return entrada
+
+
+def tabla_registro(entradas: list[dict] | None = None) -> str:
+    """El registro como tabla Markdown para la app."""
+    entradas = leer_registro() if entradas is None else entradas
+    if not entradas:
+        return "Aún no hay publicaciones registradas."
+    limpiar = lambda t: str(t or "").replace("|", "/").replace("\n", " ").strip()
+    filas = ["| Fecha | Publicación | Juego | Formato | Enlace |", "|---|---|---|---|---|"]
+    for e in entradas:
+        enlace = str(e.get("enlace") or "")
+        celda = f"[Abrir]({enlace})" if enlace.startswith("https://") else ""
+        filas.append(f"| {limpiar(e.get('fecha'))} | {limpiar(e.get('titulo'))} | {limpiar(e.get('juego'))} | "
+                     f"{limpiar(e.get('formato'))} | {celda} |")
+    return "\n".join(filas)
+
+
+# --------------------------------------------------------------------------- #
 # Exportar
 # --------------------------------------------------------------------------- #
 
