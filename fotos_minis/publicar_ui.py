@@ -184,29 +184,33 @@ def construir(carpeta_fotos: Callable[[], Path]):
     gr.Markdown("Prepara la publicación y la historia para **@sampepainting**: texto en inglés, "
                 "hashtags, menciones, música y pantallas de historia. Tú subes las fotos en "
                 "Instagram; la app te deja el texto copiado y todo guardado en una carpeta.")
-    with gr.Row(equal_height=False):
-        with gr.Column(scale=1, min_width=360):
+    # ---------------- Fotos del carrusel: arriba, a todo el ancho ----------------
+    with gr.Row(equal_height=False, elem_id="fila-carrusel"):
+        with gr.Column(scale=1, min_width=300):
             subir = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
-                            label="Añadir fotos al carrusel (se suman a las que ya hay)", height=110)
+                            label="Añadir fotos al carrusel (se suman a las que ya hay)", height=150)
             b_ultimas = gr.Button("Añadir las últimas procesadas (24 h)", size="sm")
+        with gr.Column(scale=3, min_width=420):
             vista = gr.Gallery(label="Carrusel (en orden de publicación; pulsa una foto para moverla o quitarla)",
-                               columns=4, height=260, object_fit="cover", allow_preview=False,
+                               columns=8, rows=1, height=190, object_fit="cover", allow_preview=False,
                                elem_id="vista-carrusel")
-            with gr.Row():
+            with gr.Row(equal_height=True):
                 b_antes = gr.Button("◀ Antes", size="sm", min_width=60)
                 b_despues = gr.Button("Después ▶", size="sm", min_width=60)
                 b_quitar = gr.Button("Quitar", size="sm", variant="stop", min_width=60)
                 b_vaciar = gr.Button("Vaciar", size="sm", min_width=60)
-            info_carrusel = gr.Markdown("Sin fotos.")
-            fotos = gr.State([])
-            elegida = gr.State(None)
+                info_carrusel = gr.Markdown("Sin fotos.", elem_id="info-carrusel")
+    fotos = gr.State([])
+    elegida = gr.State(None)
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=1, min_width=360):
             miniatura = gr.Textbox(label="Miniatura", placeholder="p. ej. Late Roman cavalry, Gaesatae warband…")
             fabricante = gr.Textbox(label="Fabricante o escultor", placeholder="p. ej. Footsore")
             with gr.Row():
                 epoca = gr.Dropdown([(v["nombre"], k) for k, v in ig.EPOCAS.items()], value="ww2",
                                     label="Época o facción")
-                juego = gr.Dropdown([(v["nombre"], k) for k, v in ig.JUEGOS.items()], value="boltaction",
-                                    label="Reglamento")
+                juego = gr.Dropdown(ig.juegos_para("ww2"), value="boltaction", label="Reglamento")
+            todos_juegos = gr.Checkbox(label="Ver todos los reglamentos (sin filtrar por época)", value=False)
             juego_otro = gr.Textbox(label="Nombre del reglamento", visible=False)
             ejercito = gr.Textbox(label="Ejército / banda / facción")
             tecnicas = gr.Textbox(label="Técnicas a destacar", lines=2)
@@ -421,6 +425,15 @@ def construir(carpeta_fotos: Callable[[], Path]):
         return f"Guardado en `{mostrar}` (fotos numeradas, historia y publicacion.txt).", ya
 
     juego.change(lambda j: gr.update(visible=j == "otro"), juego, juego_otro, queue=False)
+
+    def filtrar_juegos(ep, todos, actual):
+        opciones = ig.juegos_para(ep, todos)
+        claves = [k for _, k in opciones]
+        valor = actual if actual in claves else (claves[0] if claves else None)
+        return gr.update(choices=opciones, value=valor)
+
+    epoca.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
+    todos_juegos.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
     fabricante.blur(marcar_del_fabricante, [fabricante, menciones_chk], menciones_chk, queue=False)
     carrusel = [fotos, elegida, vista, info_carrusel]
     subir.upload(al_subir, [fotos, subir], [*carrusel, subir])

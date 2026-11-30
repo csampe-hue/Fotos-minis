@@ -251,3 +251,21 @@ def test_carrusel_se_suma_ordena_y_quita():
     assert lista == ["a.jpg", "c.jpg"] and i == 1
     muchas = ui.anadir_fotos([], [f"{k}.jpg" for k in range(30)])
     assert len(muchas) == ui.MAX_CARRUSEL
+
+
+def test_reglamentos_filtrados_por_epoca_y_desde_la_libreria(tmp_path, monkeypatch):
+    monkeypatch.delenv("FOTOS_MINIS_LIBRERIA_IG", raising=False)
+    scifi = [k for _, k in ig.juegos_para("scifi")]
+    assert "starwarslegion" in scifi and "infinity" in scifi and "boltaction" not in scifi
+    assert scifi[-1] == "otro"
+    assert "boltaction" in [k for _, k in ig.juegos_para("ww2")]
+    todos = [k for _, k in ig.juegos_para("ww2", todos=True)]
+    assert {"starwarslegion", "testofhonour", "bloodonthesands"} <= set(todos)
+    # Un reglamento nuevo en el apartado «Reglamentos» del .md aparece (en todas las épocas).
+    md = tmp_path / "lib.md"
+    md.write_text("### Reglamentos (como hashtag)\n#boltaction #lionrampant\n", encoding="utf-8")
+    monkeypatch.setenv("FOTOS_MINIS_LIBRERIA_IG", str(md))
+    assert ("#lionrampant", "lionrampant") in ig.juegos_para("medieval")
+    assert ig.hashtags(ig.Datos(juego="lionrampant", epoca="medieval"))[0] == "#lionrampant"
+    # Sin hashtag propio en la librería no se inventa: el bloque principal empieza por #wargaming.
+    assert ig.hashtags(ig.Datos(juego="incountry", epoca="moderno"))[0] == "#wargaming"

@@ -99,6 +99,15 @@ EPOCAS: dict[str, dict] = {
             ("Clásica de la época", "beethoven symphony 3", "el arranque del primer movimiento, ~15 s"),
         ],
     },
+    "colonial": {
+        "nombre": "Colonial / s. XIX", "scifi": False,
+        "hashtags": ["#colonialwargaming", "#americancivilwar"],
+        "musica": [
+            ("Marcha militar", "19th century military march", "la entrada de tambores, ~15 s"),
+            ("Pífano y tambor", "fife and drum", "el toque inicial, ~15 s"),
+            ("Orquestal de época", "victorian era orchestral", "el tema principal, ~15 s"),
+        ],
+    },
     "ww1": {
         "nombre": "Primera Guerra Mundial", "scifi": False,
         "hashtags": ["#ww1wargaming", "#greatwar"],
@@ -148,20 +157,63 @@ EPOCAS: dict[str, dict] = {
 
 # Juego / reglamento / fabricante → hashtag principal. Los handles para mencionar NO
 # se inventan: se escriben en el formulario y la app los recuerda (cuentas.json).
+HISTORICAS = ["antiguedad", "vikingos", "medieval", "japon", "renacimiento", "napoleonico", "colonial",
+              "ww1", "ww2", "moderno"]
+
+# Reglamentos de la librería (recursos/instagram/librerias-hashtags-y-cuentas.md) con las
+# épocas en que se juegan, para filtrar el desplegable. «hashtag» vacío: la librería no le
+# da hashtag propio y no se inventa (el bloque principal empieza por #wargaming).
 JUEGOS: dict[str, dict] = {
-    "boltaction": {"nombre": "Bolt Action", "hashtag": "#boltaction"},
-    "chainofcommand": {"nombre": "Chain of Command", "hashtag": "#chainofcommand"},
-    "testofhonour": {"nombre": "Test of Honour", "hashtag": "#testofhonour"},
-    "saga": {"nombre": "SAGA", "hashtag": "#sagawargames"},
-    "hailcaesar": {"nombre": "Hail Caesar", "hashtag": "#hailcaesar"},
-    "pikeandshotte": {"nombre": "Pike & Shotte", "hashtag": "#pikeandshotte"},
-    "blackpowder": {"nombre": "Black Powder", "hashtag": "#blackpowder"},
-    "warhammer40k": {"nombre": "Warhammer 40,000", "hashtag": "#warhammer40k"},
-    "killteam": {"nombre": "Kill Team", "hashtag": "#killteam"},
-    "infinity": {"nombre": "Infinity", "hashtag": "#infinitythegame"},
-    "perry": {"nombre": "Perry Miniatures (sin reglamento)", "hashtag": "#perryminiatures"},
-    "otro": {"nombre": "Otro", "hashtag": ""},
+    # Histórico
+    "hailcaesar": {"nombre": "Hail Caesar", "hashtag": "#hailcaesar",
+                   "epocas": ["antiguedad", "vikingos", "medieval"]},
+    "bloodonthesands": {"nombre": "Blood on the Sands", "hashtag": "#bloodonthesands", "epocas": ["antiguedad"]},
+    "saga": {"nombre": "SAGA", "hashtag": "#sagawargames", "epocas": ["vikingos", "medieval"]},
+    "testofhonour": {"nombre": "Test of Honour", "hashtag": "#testofhonour", "epocas": ["japon"]},
+    "pikeandshotte": {"nombre": "Pike & Shotte", "hashtag": "#pikeandshotte", "epocas": ["renacimiento"]},
+    "blackpowder": {"nombre": "Black Powder", "hashtag": "#blackpowder", "epocas": ["napoleonico", "colonial"]},
+    "boltaction": {"nombre": "Bolt Action", "hashtag": "#boltaction", "epocas": ["ww2"]},
+    "chainofcommand": {"nombre": "Chain of Command", "hashtag": "#chainofcommand", "epocas": ["ww2"]},
+    "firewargame": {"nombre": "Fire! Modern Combat", "hashtag": "", "epocas": ["moderno"]},
+    "ums": {"nombre": "UMS: Modern Age", "hashtag": "", "epocas": ["moderno"]},
+    "incountry": {"nombre": "Incountry", "hashtag": "", "epocas": ["moderno"]},
+    "blkout": {"nombre": "Blkout", "hashtag": "", "epocas": ["moderno"]},
+    "haywire": {"nombre": "Haywire", "hashtag": "", "epocas": ["moderno"]},
+    "perry": {"nombre": "Perry Miniatures (sin reglamento)", "hashtag": "#perryminiatures", "epocas": HISTORICAS},
+    # Ciencia ficción / fantasía
+    "warhammer40k": {"nombre": "Warhammer 40,000", "hashtag": "#warhammer40k", "epocas": ["scifi"]},
+    "killteam": {"nombre": "Kill Team", "hashtag": "#killteam", "epocas": ["scifi"]},
+    "necromunda": {"nombre": "Necromunda", "hashtag": "#necromunda", "epocas": ["scifi"]},
+    "infinity": {"nombre": "Infinity", "hashtag": "#infinitythegame", "epocas": ["scifi"]},
+    "starwarslegion": {"nombre": "Star Wars Legion", "hashtag": "#starwarslegion", "epocas": ["scifi"]},
+    "marvelcrisisprotocol": {"nombre": "Marvel Crisis Protocol", "hashtag": "#marvelcrisisprotocol",
+                             "epocas": ["scifi", "fantasia"]},
+    "oldworld": {"nombre": "Warhammer: The Old World", "hashtag": "#warhammertheoldworld", "epocas": ["fantasia"]},
+    "ageofsigmar": {"nombre": "Warhammer Age of Sigmar", "hashtag": "#warhammerageofsigmar", "epocas": ["fantasia"]},
+    "otro": {"nombre": "Otro", "hashtag": "", "epocas": []},
 }
+JUEGOS_WARHAMMER = {"warhammer40k", "killteam", "necromunda", "oldworld", "ageofsigmar"}
+
+
+def juegos() -> dict[str, dict]:
+    """Los reglamentos de arriba más los hashtags del apartado «Reglamentos» de la librería
+    que aún no estén (así, un reglamento añadido al .md aparece en la app)."""
+    salida = {k: v for k, v in JUEGOS.items() if k != "otro"}
+    conocidos = {v["hashtag"].lower() for v in JUEGOS.values() if v["hashtag"]}
+    for h in reglamentos_libreria():
+        if h.lower() not in conocidos:
+            salida[h.lstrip("#").lower()] = {"nombre": h, "hashtag": h, "epocas": []}
+    salida["otro"] = JUEGOS["otro"]
+    return salida
+
+
+def juegos_para(epoca: str | None, todos: bool = False) -> list[tuple[str, str]]:
+    """Opciones del desplegable de reglamentos para una época (o todos)."""
+    opciones = []
+    for k, v in juegos().items():
+        if k == "otro" or todos or not epoca or epoca in v["epocas"] or not v["epocas"]:
+            opciones.append((v["nombre"], k))
+    return opciones
 
 HASHTAGS_HISPANOS = ["#pintarminiaturas", "#wargamesespaña"]
 HASHTAGS_COMUNIDAD = ["#tabletopgaming", "#paintedminiatures"]
@@ -188,7 +240,7 @@ class Datos:
     def nombre_juego(self) -> str:
         if self.juego == "otro":
             return self.juego_otro.strip()
-        return JUEGOS.get(self.juego, {}).get("nombre", "")
+        return juegos().get(self.juego, {}).get("nombre", "")
 
     @property
     def es_scifi(self) -> bool:
@@ -237,11 +289,12 @@ def normalizar_menciones(texto) -> list[str]:
 
 def hashtags(d: Datos) -> list[str]:
     """10–15 hashtags, de más a menos importante. Los 5 primeros: bloque principal."""
-    juego = JUEGOS.get(d.juego, {}).get("hashtag") or _etiqueta(d.nombre_juego)
+    info = juegos().get(d.juego)
+    juego = info["hashtag"] if info else _etiqueta(d.nombre_juego)
     principal = [
         juego or "#wargaming",
         "#28mmminiatures" if d.es_scifi else "#28mmwargaming",
-        "#warhammercommunity" if d.juego in ("warhammer40k", "killteam") else
+        "#warhammercommunity" if d.juego in JUEGOS_WARHAMMER else
         ("#scifiminiatures" if d.es_scifi else "#historicalwargaming"),
         "#miniaturepainting",
         "#sampepainting",
@@ -462,6 +515,24 @@ def _limpiar_md(texto: str) -> str:
     texto = re.sub(r"[*_`>\[\]]", " ", texto)
     texto = re.sub(r"^\s*([-+]|\d+[.)])\s+", "", texto)
     return re.sub(r"\s+", " ", texto).strip(" :–—-,;/·|")
+
+
+def reglamentos_libreria(ruta: Path | None = None) -> list[str]:
+    """Hashtags del apartado «Reglamentos» de la librería .md."""
+    ruta = ruta if ruta is not None else ruta_libreria()
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8") if ruta else ""
+    except (OSError, UnicodeDecodeError):
+        return []
+    salida, dentro = [], False
+    for linea in texto.splitlines():
+        t = re.match(r"^#{1,6}\s+(.*)$", linea.strip())
+        if t:
+            dentro = t.group(1).lower().startswith("reglamentos")
+            continue
+        if dentro:
+            salida += [f"#{x.lower()}" for x in _RE_HASHTAG.findall(linea)]
+    return normalizar_hashtags(salida)
 
 
 def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
