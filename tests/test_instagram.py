@@ -1,0 +1,129 @@
+"""Publicaciones de Instagram (@sampepainting): hashtags, menciones, texto e historias."""
+
+import json
+from datetime import date
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from fotos_minis import instagram as ig
+
+
+@pytest.fixture(autouse=True)
+def entorno(tmp_path, monkeypatch):
+    monkeypatch.setenv("FOTOS_MINIS_PERFILES", str(tmp_path / "conf" / "perfiles.json"))
+
+
+def _foto(tmp_path, nombre="mini.png", color=(30, 60, 200)):
+    arr = np.zeros((600, 400, 3), np.uint8)
+    arr[150:450, 120:280] = color
+    ruta = tmp_path / nombre
+    Image.fromarray(arr).save(ruta)
+    return str(ruta)
+
+
+def test_hashtags_bloque_principal_y_limite():
+    d = ig.Datos(epoca="ww2", juego="boltaction", pinturas="Vallejo", fecha=date(2026, 12, 1))
+    h = ig.hashtags(d)
+    assert h[:5] == ["#boltaction", "#28mmwargaming", "#historicalwargaming", "#miniaturepainting",
+                     "#sampepainting"]
+    assert 10 <= len(h) <= ig.MAX_AUTOMATICOS
+    assert "#vallejo" in h
+    assert len({x.lower() for x in h}) == len(h)
+
+
+def test_hashtags_scifi_y_wipwednesday_solo_en_miercoles():
+    miercoles, jueves = date(2026, 12, 2), date(2026, 12, 3)
+    d = ig.Datos(epoca="scifi", juego="warhammer40k", en_curso=True, fecha=miercoles)
+    h = ig.hashtags(d)
+    assert h[1:3] == ["#28mmminiatures", "#warhammercommunity"]
+    assert "#wipwednesday" in h
+    d.fecha = jueves
+    assert "#wipwednesday" not in ig.hashtags(d)
+
+
+def test_menciones_y_hashtags_se_normalizan():
+    assert ig.normalizar_menciones("@Victrix, footsore  @victrix bad!handle") == ["@Victrix", "@footsore"]
+    assert ig.normalizar_hashtags("#saga, Vikings #saga") == ["#saga", "#Vikings"]
+
+
+def test_preferentes_mas_usados_y_ultimos_a_mano():
+    ig.registrar_uso(["@victrix"], ["#saga", "#vikings"], [], momento=1)
+    ig.registrar_uso([], ["#saga", "#dalriada"], ["#dalriada"], momento=2)
+    ig.registrar_uso([], ["#raid"], ["#raid"], momento=3)
+    pref = ig.hashtags_preferentes(excluir=["#vikings"])
+    assert pref[:2] == ["#raid", "#dalriada"]            # últimos a mano primero
+    assert "#saga" in pref and "#vikings" not in pref    # el más usado; los automáticos fuera
+    assert "@victrix" in ig.menciones_conocidas()
+
+
+def test_cuentas_recordadas_por_fabricante():
+    ig.recordar_cuentas("Victrix", ["victrixltd"])
+    assert ig.menciones_recordadas("victrix") == ["@victrixltd"]
+    assert ig.menciones_recordadas("Otro") == []
+
+
+def test_juntar_hashtags_no_pasa_de_30():
+    muchos = [f"#t{i}" for i in range(40)]
+    assert len(ig.juntar_hashtags(muchos[:15], muchos[10:25], muchos[20:])) == ig.MAX_INSTAGRAM
+
+
+def test_caption_plantilla_estructura():
+    d = ig.Datos(miniatura="Gaesatae warband", fabricante="Victrix", menciones=["@victrixltd"],
+                 epoca="antiguedad", juego="hailcaesar", ejercito="Gallic army",
+                 tecnicas="blue woad tattoos", fecha=date(2026, 12, 1))
+    p = ig.caption_plantilla(d, 3)
+    assert len(p.hook) <= ig.LIMITE_HOOK
+    assert p.caption.startswith(p.texto)
+    partes = p.caption.split("\n\n")
+    assert partes[-2] == "@victrixltd" and partes[-1].startswith("#hailcaesar")
+    assert "Carrusel de 3" in p.formato and len(p.musica) == 3
+
+
+def test_caption_con_claude_simulado(tmp_path):
+    class Bloque:
+        type = "text"
+        text = json.dumps({"hook": "Half-naked Gauls charging into Hail Caesar.", "body": ["Painted for my army."],
+                           "question": "Woad or no woad?", "alt_text": "Three painted Gaul miniatures.",
+                           "story_titles": ["The warband", "the spear"], "format": "carousel"})
+
+    class Respuesta:
+        stop_reason = "end_turn"
+        content = [Bloque()]
+
+    class Cliente:
+        class messages:  # noqa: N801
+            @staticmethod
+            def create(**kw):
+                assert kw["model"] == ig.MODELO_CLAUDE
+                assert kw["messages"][0]["content"][0]["type"] == "image"
+                return Respuesta()
+
+    d = ig.Datos(miniatura="Gaesatae", epoca="antiguedad", juego="hailcaesar", menciones=["@victrixltd"])
+    p = ig.caption_claude(d, [_foto(tmp_path)], cliente=Cliente())
+    assert p.origen == "Claude" and p.titulos_historia == ["THE WARBAND", "THE SPEAR"]
+    assert "Woad or no woad?\n\n@victrixltd\n\n#hailcaesar" in p.caption
+
+
+def test_sin_claude_usa_plantilla(tmp_path, monkeypatch):
+    monkeypatch.setattr(ig, "caption_claude", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("sin clave")))
+    monkeypatch.setattr(ig, "hay_claude", lambda: True)
+    p = ig.preparar(ig.Datos(miniatura="Tercio"), [_foto(tmp_path)])
+    assert p.origen == "plantilla" and "sin clave" in p.aviso
+
+
+def test_historias_y_exportar(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(3)]
+    pantallas = ig.historias(fotos, ["WARBAND", "THE SPEAR"], "Gallic army", "Hail Caesar")
+    assert len(pantallas) == 3 and all(p.size == ig.TAM_HISTORIA for p in pantallas)
+    r, g, b = ig.color_acento(Image.open(fotos[0]))
+    assert b > r and b > g                               # el azul de la figura
+    d = ig.Datos(miniatura="Gaesatae warband")
+    pub = ig.caption_plantilla(d, 3)
+    carpeta = ig.exportar(tmp_path / "salida", d, pub, fotos, pantallas, hoy=date(2026, 12, 1))
+    assert carpeta.name == "2026-12-01 Gaesatae warband"
+    assert sorted(p.name for p in carpeta.glob("*.jpg")) == ["01.jpg", "02.jpg", "03.jpg"]
+    assert len(list(carpeta.glob("historia_*.png"))) == 3
+    assert pub.caption in (carpeta / "publicacion.txt").read_text(encoding="utf-8")
+    assert pub.hook in ig.captions_anteriores(tmp_path / "salida")

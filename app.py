@@ -20,7 +20,7 @@ from PIL import Image
 from fotos_minis.composicion import (PROPORCIONES, SUELOS, OpcionesEstudio, _pegar, calcular_lienzo, componer,
                                      mascara_suelo,
                                      descontaminar as limpiar_primer_plano)
-from fotos_minis import perfiles, preferencias
+from fotos_minis import perfiles, preferencias, publicar_ui
 from fotos_minis.perfiles import CAMPOS_ESTUDIO, FABRICA
 from fotos_minis.carrusel import borrar_partes, dividir, nombre_parte, partes_de_imagen
 from fotos_minis.composicion import CARRUSEL_AUTO, partes_carrusel
@@ -391,7 +391,11 @@ CSS = """
 #cabecera { align-items: center; gap: 12px; }
 #cabecera h1 { margin: 0 0 2px; font-size: 1.45rem; }
 #cabecera p { margin: 0; opacity: .75; }
-#boton-cerrar { align-self: center; }
+#boton-cerrar, #boton-inicio { align-self: center; }
+#inicio { max-width: 980px; margin: 6vh auto 0; }
+#inicio h2 { text-align: center; }
+.opcion-inicio { min-height: 220px !important; font-size: 1.25rem !important; white-space: pre-line !important;
+                 line-height: 1.35 !important; border-radius: 14px !important; }
 /* Panel de ajustes: ocupa la altura de la ventana y se desplaza por su cuenta. */
 #panel { position: sticky; top: 8px; max-height: calc(100vh - 150px); overflow-y: auto;
          overflow-x: hidden; padding-right: 4px; flex-wrap: nowrap !important; }
@@ -537,136 +541,164 @@ ZOOM_PANTALLA_COMPLETA = """
 </script>
 """
 
-with gr.Blocks(title="Fotos Minis · Fondo negro de estudio", fill_width=True) as demo:
+TITULOS = {
+    "inicio": "# Fotos Minis\nProcesa las fotos de tus miniaturas o prepara su publicación en Instagram.",
+    "procesar": "# Fotos Minis · Fondo negro de estudio\n"
+                "Sustituye el fondo por un negro de estudio conservando intactos la figura y la peana.",
+    "publicar": "# Fotos Minis · Publicar en Instagram\n"
+                "Publicaciones e historias para @sampepainting a partir de las fotos de tus miniaturas.",
+}
+
+
+def ir_a(pantalla: str):
+    """Muestra una de las tres pantallas (inicio, procesar, publicar)."""
+    return (gr.update(visible=pantalla == "inicio"), gr.update(visible=pantalla == "procesar"),
+            gr.update(visible=pantalla == "publicar"), gr.update(value=TITULOS[pantalla]),
+            gr.update(visible=pantalla != "inicio"))
+
+
+with gr.Blocks(title="Fotos Minis", fill_width=True) as demo:
     with gr.Row(elem_id="cabecera", equal_height=True):
-        gr.Markdown(
-            "# Fotos Minis · Fondo negro de estudio\n"
-            "Sustituye el fondo por un negro de estudio conservando intactos la figura y la peana.",
-            elem_id="titulo")
+        titulo = gr.Markdown(TITULOS["inicio"], elem_id="titulo")
+        boton_inicio = gr.Button("← Inicio", scale=0, min_width=110, visible=False, elem_id="boton-inicio")
         apariencia = gr.Radio([(v, k) for k, v in preferencias.APARIENCIAS.items()],
                               value="sistema", label="Apariencia", scale=0, min_width=320,
                               elem_id="apariencia", container=False)
         boton_cerrar = gr.Button("Cerrar aplicación", variant="stop", scale=0, min_width=180,
                                  elem_id="boton-cerrar")
 
-    with gr.Tabs():
-        with gr.Tab("Una foto", id="una"):
-            with gr.Row(equal_height=False):
-                # ---------------- Panel de ajustes ----------------
-                with gr.Column(scale=1, min_width=330, elem_id="panel"):
-                    entrada = gr.Image(label="Foto original (suelta otra encima para cambiarla)", type="filepath", height=210, elem_id="entrada",
-                                       sources=["upload", "clipboard"])
-                    boton = gr.Button("Volver a procesar", variant="primary", size="sm")
-                    with gr.Tabs():
-                        with gr.Tab("Perfiles", id="perfiles"):
-                            perfil = gr.Dropdown([FABRICA, *perfiles.listar()], value=FABRICA,
-                                                 label="Perfil guardado", interactive=True)
-                            with gr.Row():
-                                b_aplicar = gr.Button("Aplicar", variant="primary", size="sm", min_width=60)
-                                b_al_abrir = gr.Button("Usar al abrir", size="sm", min_width=60)
-                                b_borrar = gr.Button("Borrar", variant="stop", size="sm", min_width=60)
-                            gr.Markdown("---")
-                            nombre_perfil = gr.Textbox(label="Guardar los ajustes actuales como…",
-                                                       placeholder="p. ej. Peanas de arena con horizonte")
-                            con_al_abrir = gr.Checkbox(True, label="Usar este perfil al abrir la aplicación")
-                            b_guardar = gr.Button("Guardar perfil", size="sm")
-                            estado_perfiles = gr.Markdown()
-                        with gr.Tab("Recorte", id="recorte"):
-                            modelo = gr.Dropdown([(v, k) for k, v in MODELOS.items()],
-                                                 value=MODELO_POR_DEFECTO, label="Modelo de segmentación")
-                            huecos = gr.Slider(0, 5000, 0, step=50, label="Rellenar huecos de la máscara (px)",
-                                               info="Si aparecen agujeros en zonas oscuras de la figura")
-                            descontaminar = gr.Checkbox(True, label="Limpiar el color del fondo antiguo en el contorno")
-                            nitidez = gr.Slider(0, 1, 0.0, step=0.05, label="Corregir desenfoque por distancia",
-                                                info="Mide cuánto está desenfocada cada zona de la figura (profundidad "
-                                                     "de campo) y la enfoca en esa medida. 0 = figura intacta")
-                        with gr.Tab("Luz", id="luz"):
-                            halo = gr.Slider(0, 1, 0.10, step=0.01, label="Foco suave detrás de la figura")
-                            vineteado = gr.Slider(0, 1, 0.35, step=0.01, label="Viñeteado")
-                            sombra = gr.Slider(0, 1, 0.6, step=0.01, label="Sombra de contacto bajo la peana")
-                            reflejo = gr.Slider(0, 1, 0.0, step=0.01, label="Reflejo en suelo negro brillante")
-                            caida = gr.Slider(0.05, 0.6, 0.25, step=0.01, label="Longitud del reflejo")
-                            oscurecer = gr.Slider(0, 0.6, 0.15, step=0.01, label="Integración del borde con el negro")
-                            dominante = gr.Slider(0, 1, 0.0, step=0.01, label="Corregir dominante de color",
-                                                  info="0 = colores originales intactos")
-                            negro = gr.Slider(0, 40, 0, step=1, label="Nivel del negro de fondo")
-                        with gr.Tab("Fondo", id="fondo"):
-                            suelo = gr.Radio([(v, k) for k, v in SUELOS.items()], value="estudio",
-                                             label="Suelo")
-                            with gr.Group(visible=False) as grupo_original:
-                                gr.Markdown("Se conserva el suelo real de la foto y sólo la pared "
-                                            "pasa a negro. El encuadre no sale de la foto.")
-                                suelo_ajuste = gr.Slider(-0.5, 0.5, 0.0, step=0.01,
-                                                         label="Ajuste de la línea suelo-pared",
-                                                         info="+ la sube, − la baja (si la detección no es exacta)")
-                            with gr.Group() as grupo_horizonte:
-                                gr.Markdown("Paso del suelo a la pared, según la perspectiva de la peana; "
-                                            "se desenfoca más cuanto más lejos queda la pared.")
-                                horizonte = gr.Slider(0, 1, 0.0, step=0.01, label="Intensidad del horizonte",
-                                                      info="Sólo suelo de estudio: 0 = negro continuo")
-                                h_distancia = gr.Slider(0.5, 10, 3.0, step=0.1, label="Distancia de la pared",
-                                                        info="En diámetros de peana detrás de la figura")
-                                h_desenfoque = gr.Slider(0, 3, 0.5, step=0.05, label="Desenfoque de la línea")
-                                h_suelo = gr.Slider(0, 1, 0.5, step=0.01, label="Luminosidad del suelo")
-                                h_altura = gr.Slider(-0.5, 0.5, 0.0, step=0.01, label="Ajuste fino de la altura",
-                                                     info="Por si la perspectiva estimada no convence")
-                        with gr.Tab("Encuadre", id="encuadre"):
-                            reencuadrar = gr.Checkbox(True, label="Centrar la figura (sin reescalarla)")
-                            margen = gr.Slider(0, 0.5, 0.12, step=0.01, label="Margen")
-                            proporcion = gr.Dropdown(["original", *PROPORCIONES], value="original",
-                                                     label="Proporción", info="Sin carrusel")
-                            carrusel = gr.Radio([("No", 0), ("Auto", CARRUSEL_AUTO), ("2 partes", 2), ("3 partes", 3),
-                                                 ("4 partes", 4), ("5 partes", 5), ("6 partes", 6)],
-                                                value=0, label="Carrusel de Instagram",
-                                                info="Imagen N:1 dividida en N cuadrados que, al deslizar, "
-                                                     "se ven como una sola imagen continua. «Auto» elige el número de "
-                                                     "partes con el que las minis ocupan más área")
-                            individuales = gr.Checkbox(False, label="Fotos individuales de cada figura",
-                                                       info="Si hay varias figuras, además de la foto de grupo "
-                                                            "se recorta una por figura con la misma proporción "
-                                                            "(1:1 en carrusel)")
-                            superres = gr.Radio([("No", 0), ("×2", 2), ("×4", 4)], value=0,
-                                                label="Super-resolución (IA) de las fotos individuales",
-                                                info="Desactivada por defecto. Más nitidez en los recortes "
-                                                     "pequeños, pero la IA reinterpreta los detalles finos. "
-                                                     "Tarda unos segundos por figura; máximo 4096 px")
-                            superres_grupo = gr.Checkbox(False, label="Aplicar también a la foto de grupo y al carrusel",
-                                                         info="Con ×2 o ×4. La foto «madre» suele ser grande: puede "
-                                                              "tardar bastante y nunca pasa de 4096 px")
+    # ---------------- Pantalla de inicio: elegir qué hacer ----------------
+    with gr.Column(visible=True, elem_id="inicio") as pantalla_inicio:
+        gr.Markdown("## ¿Qué quieres hacer?")
+        with gr.Row(equal_height=True):
+            b_ir_procesar = gr.Button("🖼️  Procesar imágenes\n\nFondo negro de estudio, carrusel e individuales",
+                                      variant="primary", elem_classes="opcion-inicio")
+            b_ir_publicar = gr.Button("📷  Publicar en Instagram\n\nTexto, hashtags, música e historias para @sampepainting",
+                                      variant="secondary", elem_classes="opcion-inicio")
 
-                # ---------------- Visor ----------------
-                with gr.Column(scale=3, min_width=480):
-                    with gr.Tabs(elem_id="visor-tabs"):
-                        with gr.Tab("Antes / después", id="comparar"):
-                            comparador = gr.ImageSlider(show_label=False, type="pil", elem_id="comparador")
-                        with gr.Tab("Máscara", id="mascara_tab"):
-                            mascara = gr.Image(show_label=False, type="pil", elem_id="mascara")
-                        with gr.Tab("Carrusel", id="carrusel_tab"):
-                            galeria = gr.Gallery(show_label=False, columns=4, object_fit="contain",
-                                                 elem_id="galeria", allow_preview=True)
-                        with gr.Tab("Individuales", id="individuales_tab"):
-                            galeria_ind = gr.Gallery(show_label=False, columns=4, object_fit="contain",
-                                                     elem_id="galeria-ind", allow_preview=True)
-                    descarga = gr.DownloadButton("Descargar resultado (PNG sin pérdida; ZIP si hay carrusel o individuales)",
-                                                 variant="primary")
-                    guardado = gr.Markdown(elem_id="guardado")
-                    with gr.Row(elem_id="fila-carpeta"):
-                        carpeta = gr.Textbox(label="Carpeta de guardado (se recuerda para la próxima vez)",
-                                             scale=5, max_lines=1, elem_id="carpeta",
-                                             placeholder="Escribe o pega una ruta, o pulsa Elegir…")
-                        b_elegir = gr.Button("Elegir…", scale=0, min_width=90, size="sm")
-                        b_abrir = gr.Button("Abrir", scale=0, min_width=80, size="sm")
+    with gr.Column(visible=False) as pantalla_procesar:
+        with gr.Tabs():
+            with gr.Tab("Una foto", id="una"):
+                with gr.Row(equal_height=False):
+                    # ---------------- Panel de ajustes ----------------
+                    with gr.Column(scale=1, min_width=330, elem_id="panel"):
+                        entrada = gr.Image(label="Foto original (suelta otra encima para cambiarla)", type="filepath", height=210, elem_id="entrada",
+                                           sources=["upload", "clipboard"])
+                        boton = gr.Button("Volver a procesar", variant="primary", size="sm")
+                        with gr.Tabs():
+                            with gr.Tab("Perfiles", id="perfiles"):
+                                perfil = gr.Dropdown([FABRICA, *perfiles.listar()], value=FABRICA,
+                                                     label="Perfil guardado", interactive=True)
+                                with gr.Row():
+                                    b_aplicar = gr.Button("Aplicar", variant="primary", size="sm", min_width=60)
+                                    b_al_abrir = gr.Button("Usar al abrir", size="sm", min_width=60)
+                                    b_borrar = gr.Button("Borrar", variant="stop", size="sm", min_width=60)
+                                gr.Markdown("---")
+                                nombre_perfil = gr.Textbox(label="Guardar los ajustes actuales como…",
+                                                           placeholder="p. ej. Peanas de arena con horizonte")
+                                con_al_abrir = gr.Checkbox(True, label="Usar este perfil al abrir la aplicación")
+                                b_guardar = gr.Button("Guardar perfil", size="sm")
+                                estado_perfiles = gr.Markdown()
+                            with gr.Tab("Recorte", id="recorte"):
+                                modelo = gr.Dropdown([(v, k) for k, v in MODELOS.items()],
+                                                     value=MODELO_POR_DEFECTO, label="Modelo de segmentación")
+                                huecos = gr.Slider(0, 5000, 0, step=50, label="Rellenar huecos de la máscara (px)",
+                                                   info="Si aparecen agujeros en zonas oscuras de la figura")
+                                descontaminar = gr.Checkbox(True, label="Limpiar el color del fondo antiguo en el contorno")
+                                nitidez = gr.Slider(0, 1, 0.0, step=0.05, label="Corregir desenfoque por distancia",
+                                                    info="Mide cuánto está desenfocada cada zona de la figura (profundidad "
+                                                         "de campo) y la enfoca en esa medida. 0 = figura intacta")
+                            with gr.Tab("Luz", id="luz"):
+                                halo = gr.Slider(0, 1, 0.10, step=0.01, label="Foco suave detrás de la figura")
+                                vineteado = gr.Slider(0, 1, 0.35, step=0.01, label="Viñeteado")
+                                sombra = gr.Slider(0, 1, 0.6, step=0.01, label="Sombra de contacto bajo la peana")
+                                reflejo = gr.Slider(0, 1, 0.0, step=0.01, label="Reflejo en suelo negro brillante")
+                                caida = gr.Slider(0.05, 0.6, 0.25, step=0.01, label="Longitud del reflejo")
+                                oscurecer = gr.Slider(0, 0.6, 0.15, step=0.01, label="Integración del borde con el negro")
+                                dominante = gr.Slider(0, 1, 0.0, step=0.01, label="Corregir dominante de color",
+                                                      info="0 = colores originales intactos")
+                                negro = gr.Slider(0, 40, 0, step=1, label="Nivel del negro de fondo")
+                            with gr.Tab("Fondo", id="fondo"):
+                                suelo = gr.Radio([(v, k) for k, v in SUELOS.items()], value="estudio",
+                                                 label="Suelo")
+                                with gr.Group(visible=False) as grupo_original:
+                                    gr.Markdown("Se conserva el suelo real de la foto y sólo la pared "
+                                                "pasa a negro. El encuadre no sale de la foto.")
+                                    suelo_ajuste = gr.Slider(-0.5, 0.5, 0.0, step=0.01,
+                                                             label="Ajuste de la línea suelo-pared",
+                                                             info="+ la sube, − la baja (si la detección no es exacta)")
+                                with gr.Group() as grupo_horizonte:
+                                    gr.Markdown("Paso del suelo a la pared, según la perspectiva de la peana; "
+                                                "se desenfoca más cuanto más lejos queda la pared.")
+                                    horizonte = gr.Slider(0, 1, 0.0, step=0.01, label="Intensidad del horizonte",
+                                                          info="Sólo suelo de estudio: 0 = negro continuo")
+                                    h_distancia = gr.Slider(0.5, 10, 3.0, step=0.1, label="Distancia de la pared",
+                                                            info="En diámetros de peana detrás de la figura")
+                                    h_desenfoque = gr.Slider(0, 3, 0.5, step=0.05, label="Desenfoque de la línea")
+                                    h_suelo = gr.Slider(0, 1, 0.5, step=0.01, label="Luminosidad del suelo")
+                                    h_altura = gr.Slider(-0.5, 0.5, 0.0, step=0.01, label="Ajuste fino de la altura",
+                                                         info="Por si la perspectiva estimada no convence")
+                            with gr.Tab("Encuadre", id="encuadre"):
+                                reencuadrar = gr.Checkbox(True, label="Centrar la figura (sin reescalarla)")
+                                margen = gr.Slider(0, 0.5, 0.12, step=0.01, label="Margen")
+                                proporcion = gr.Dropdown(["original", *PROPORCIONES], value="original",
+                                                         label="Proporción", info="Sin carrusel")
+                                carrusel = gr.Radio([("No", 0), ("Auto", CARRUSEL_AUTO), ("2 partes", 2), ("3 partes", 3),
+                                                     ("4 partes", 4), ("5 partes", 5), ("6 partes", 6)],
+                                                    value=0, label="Carrusel de Instagram",
+                                                    info="Imagen N:1 dividida en N cuadrados que, al deslizar, "
+                                                         "se ven como una sola imagen continua. «Auto» elige el número de "
+                                                         "partes con el que las minis ocupan más área")
+                                individuales = gr.Checkbox(False, label="Fotos individuales de cada figura",
+                                                           info="Si hay varias figuras, además de la foto de grupo "
+                                                                "se recorta una por figura con la misma proporción "
+                                                                "(1:1 en carrusel)")
+                                superres = gr.Radio([("No", 0), ("×2", 2), ("×4", 4)], value=0,
+                                                    label="Super-resolución (IA) de las fotos individuales",
+                                                    info="Desactivada por defecto. Más nitidez en los recortes "
+                                                         "pequeños, pero la IA reinterpreta los detalles finos. "
+                                                         "Tarda unos segundos por figura; máximo 4096 px")
+                                superres_grupo = gr.Checkbox(False, label="Aplicar también a la foto de grupo y al carrusel",
+                                                             info="Con ×2 o ×4. La foto «madre» suele ser grande: puede "
+                                                                  "tardar bastante y nunca pasa de 4096 px")
 
-        with gr.Tab("Varias fotos", id="varias"):
-            gr.Markdown("Se procesan con los ajustes elegidos en la pestaña **Una foto**, y el ZIP "
-                        "se guarda en la carpeta de guardado indicada allí.")
-            with gr.Row(equal_height=True):
-                lote = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
-                               label="Fotos", scale=2)
-                with gr.Column(scale=1, min_width=260):
-                    boton_lote = gr.Button("Procesar todas", variant="primary")
-                    zip_salida = gr.File(label="ZIP con los resultados")
-                    guardado_lote = gr.Markdown()
+                    # ---------------- Visor ----------------
+                    with gr.Column(scale=3, min_width=480):
+                        with gr.Tabs(elem_id="visor-tabs"):
+                            with gr.Tab("Antes / después", id="comparar"):
+                                comparador = gr.ImageSlider(show_label=False, type="pil", elem_id="comparador")
+                            with gr.Tab("Máscara", id="mascara_tab"):
+                                mascara = gr.Image(show_label=False, type="pil", elem_id="mascara")
+                            with gr.Tab("Carrusel", id="carrusel_tab"):
+                                galeria = gr.Gallery(show_label=False, columns=4, object_fit="contain",
+                                                     elem_id="galeria", allow_preview=True)
+                            with gr.Tab("Individuales", id="individuales_tab"):
+                                galeria_ind = gr.Gallery(show_label=False, columns=4, object_fit="contain",
+                                                         elem_id="galeria-ind", allow_preview=True)
+                        descarga = gr.DownloadButton("Descargar resultado (PNG sin pérdida; ZIP si hay carrusel o individuales)",
+                                                     variant="primary")
+                        guardado = gr.Markdown(elem_id="guardado")
+                        with gr.Row(elem_id="fila-carpeta"):
+                            carpeta = gr.Textbox(label="Carpeta de guardado (se recuerda para la próxima vez)",
+                                                 scale=5, max_lines=1, elem_id="carpeta",
+                                                 placeholder="Escribe o pega una ruta, o pulsa Elegir…")
+                            b_elegir = gr.Button("Elegir…", scale=0, min_width=90, size="sm")
+                            b_abrir = gr.Button("Abrir", scale=0, min_width=80, size="sm")
+
+            with gr.Tab("Varias fotos", id="varias"):
+                gr.Markdown("Se procesan con los ajustes elegidos en la pestaña **Una foto**, y el ZIP "
+                            "se guarda en la carpeta de guardado indicada allí.")
+                with gr.Row(equal_height=True):
+                    lote = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
+                                   label="Fotos", scale=2)
+                    with gr.Column(scale=1, min_width=260):
+                        boton_lote = gr.Button("Procesar todas", variant="primary")
+                        zip_salida = gr.File(label="ZIP con los resultados")
+                        guardado_lote = gr.Markdown()
+
+
+    with gr.Column(visible=False) as pantalla_publicar:
+        cargar_listas_ig, salidas_listas_ig, entradas_listas_ig = publicar_ui.construir(carpeta_fotos)
 
     ajustes = [halo, vineteado, sombra, reflejo, caida, oscurecer, dominante, negro, reencuadrar,
                margen, proporcion, descontaminar, suelo, suelo_ajuste, horizonte, h_distancia, h_desenfoque,
@@ -700,6 +732,11 @@ with gr.Blocks(title="Fotos Minis · Fondo negro de estudio", fill_width=True) a
     b_al_abrir.click(usar_al_abrir, perfil, estado_perfiles)
     b_borrar.click(borrar_perfil, perfil, [perfil, estado_perfiles])
     boton_cerrar.click(cerrar_aplicacion, None, boton_cerrar, js=AVISO_CIERRE, queue=False)
+    pantallas = [pantalla_inicio, pantalla_procesar, pantalla_publicar, titulo, boton_inicio]
+    b_ir_procesar.click(lambda: ir_a("procesar"), None, pantallas, queue=False)
+    b_ir_publicar.click(lambda: ir_a("publicar"), None, pantallas, queue=False) \
+        .then(cargar_listas_ig, entradas_listas_ig, salidas_listas_ig, queue=False)
+    boton_inicio.click(lambda: ir_a("inicio"), None, pantallas, queue=False)
     boton_lote.click(procesar_lote, [lote, modelo, huecos, *ajustes], [zip_salida, guardado_lote])
 
 

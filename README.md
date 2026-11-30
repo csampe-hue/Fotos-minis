@@ -243,6 +243,38 @@ ella, así la IA parte de una imagen con el desenfoque ya igualado.
   móvil) y se calcula una vez por foto aunque muevas otros controles.
 - Terminal: `--nitidez 0.8`. Python: `OpcionesEstudio(nitidez=0.8)`. Se guarda en los perfiles.
 
+## Publicar en Instagram (@sampepainting)
+
+Al abrir la app se elige entre **Procesar imágenes** (todo lo de arriba) y **Publicar en
+Instagram**; el botón «← Inicio» vuelve a la elección. La pantalla de publicar hace lo mismo
+que la skill «sampepainting-post»:
+
+- **Fotos** en el orden del carrusel (se pueden reordenar arrastrando) o «Traer las últimas
+  procesadas» (las guardadas en las últimas 24 h).
+- **Datos**: miniatura, fabricante, época, reglamento, ejército, técnicas, pintura y si es
+  trabajo en curso.
+- **Texto en inglés** (hook de ≤125 caracteres, contexto de mesa y época, técnica y una
+  pregunta). Lo redacta Claude mirando las fotos si hay credenciales de la API de Anthropic
+  (`ANTHROPIC_API_KEY` o `ant auth login`); si no, una plantilla. Siempre se puede editar.
+  Para no repetirse, Claude ve los hooks y preguntas de las últimas publicaciones guardadas.
+- **Menciones**: casillas con las cuentas guardadas (se marcan solas las del mismo
+  fabricante) y un campo para añadir otras; las nuevas se recuerdan. No se inventan handles.
+- **Hashtags**: como mucho 15 automáticos (los 5 primeros son el bloque principal), más
+  casillas de **preferentes** (los más usados y los últimos añadidos a mano) y un campo para
+  añadir otros específicos. Se avisa si se pasa del límite de 30 de Instagram.
+- **Música**: 3 propuestas según la época (sólo se puede añadir desde la app del móvil).
+- **Texto alternativo** y **historia**: 3–5 pantallas 1080×1920 (portada + una por foto,
+  última con el tercio inferior libre para la encuesta) con las instrucciones de stickers.
+- **Copiar texto y abrir Instagram** copia la publicación completa y abre instagram.com
+  (Crear → Publicación). **Guardar todo en la carpeta** deja en
+  `<carpeta de guardado>/Instagram/<fecha> <miniatura>/` las fotos numeradas, las pantallas
+  de la historia y `publicacion.txt`.
+
+La app no publica ni programa sola: se hace desde Instagram (en el navegador, «Programar
+contenido» en Detalles; la música y las historias, desde la app del móvil). El historial de
+menciones y hashtags se guarda junto a los perfiles (`historial_instagram.json` y
+`cuentas_instagram.json`).
+
 ## Perfiles de ajustes
 
 En la pestaña **Perfiles** del panel puedes guardar todos los ajustes actuales con un

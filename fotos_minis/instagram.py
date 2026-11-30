@@ -1,0 +1,806 @@
+"""Publicaciones e historias de Instagram para @sampepainting.
+
+Reproduce lo que hace la skill «sampepainting-post»: a partir de las fotos de una
+miniatura y unos pocos datos prepara
+
+- el texto (caption) en inglés: hook, contexto de mesa y época, técnica, pregunta,
+  menciones y hashtags;
+- 10–15 hashtags ordenados de más a menos importante (los 5 primeros son el bloque
+  principal, lo que quedaría al publicar desde la app del móvil);
+- 3 propuestas de música según la época;
+- el texto alternativo (alt text);
+- 3–5 pantallas verticales 1080×1920 para la historia.
+
+El texto se redacta con Claude si hay credenciales de la API de Anthropic
+(``ANTHROPIC_API_KEY`` o ``ant auth login``); si no, con una plantilla. Los hashtags,
+la música y las historias se calculan aquí, sin conexión.
+
+Instagram en el navegador no permite añadir música ni crear historias, y la API
+oficial no deja meter música: la publicación la hace Carlos (la app copia el texto y
+abre Instagram). Todo se guarda en una carpeta lista para subir.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+CUENTA = "@sampepainting"
+MODELO_CLAUDE = "claude-opus-5-5"
+LIMITE_HOOK = 125
+TAM_HISTORIA = (1080, 1920)
+
+# --------------------------------------------------------------------------- #
+# Datos de referencia (de la skill; ampliables)
+# --------------------------------------------------------------------------- #
+
+# Época → hashtags propios y música (estilo, término de búsqueda en Instagram, fragmento).
+EPOCAS: dict[str, dict] = {
+    "antiguedad": {
+        "nombre": "Antigüedad", "scifi": False,
+        "hashtags": ["#ancientwargaming", "#ancients"],
+        "musica": [
+            ("Orquestal épico", "epic orchestral battle", "la entrada de percusión, ~15 s"),
+            ("Percusión de guerra", "war drums epic", "el crescendo de tambores, ~15 s"),
+            ("Péplum clásico", "roman epic soundtrack", "el tema principal con metales, ~15 s"),
+        ],
+    },
+    "vikingos": {
+        "nombre": "Vikingos / Alta Edad Media", "scifi": False,
+        "hashtags": ["#vikings", "#darkages"],
+        "musica": [
+            ("Folk nórdico", "nordic folk", "la entrada de voces y tambor, ~15 s"),
+            ("Folk celta", "celtic war music", "la parte con gaita, ~15 s"),
+            ("Tambores y cuerno", "viking war horn drums", "el toque de cuerno inicial, ~10 s"),
+        ],
+    },
+    "medieval": {
+        "nombre": "Medieval", "scifi": False,
+        "hashtags": ["#medievalwargaming", "#medieval"],
+        "musica": [
+            ("Música antigua", "medieval music instrumental", "la melodía de laúd, ~15 s"),
+            ("Gaita y tambor", "medieval bagpipe", "la entrada de gaita, ~15 s"),
+            ("Coral", "gregorian chant", "el comienzo del coro, ~15 s"),
+        ],
+    },
+    "renacimiento": {
+        "nombre": "Tercios / s. XVI–XVII", "scifi": False,
+        "hashtags": ["#pikeandshotte", "#tercios"],
+        "musica": [
+            ("Música renacentista", "renaissance music instrumental", "la danza inicial, ~15 s"),
+            ("Tambor y pífano", "fife and drum march", "la entrada del pífano, ~15 s"),
+            ("Marcha de época", "spanish renaissance march", "el estribillo, ~15 s"),
+        ],
+    },
+    "napoleonico": {
+        "nombre": "Napoleónico", "scifi": False,
+        "hashtags": ["#napoleonicwargaming", "#napoleonic"],
+        "musica": [
+            ("Marcha militar", "napoleonic march", "la entrada de tambores, ~15 s"),
+            ("Pífano y tambor", "fife and drum", "el toque inicial, ~15 s"),
+            ("Clásica de la época", "beethoven symphony 3", "el arranque del primer movimiento, ~15 s"),
+        ],
+    },
+    "ww1": {
+        "nombre": "Primera Guerra Mundial", "scifi": False,
+        "hashtags": ["#ww1wargaming", "#greatwar"],
+        "musica": [
+            ("Marcha militar", "ww1 military march", "la entrada de metales, ~15 s"),
+            ("Banda sonora bélica", "war cinematic soundtrack", "el crescendo, ~15 s"),
+            ("Melancólica de época", "ww1 piano melancholic", "la melodía de piano, ~15 s"),
+        ],
+    },
+    "ww2": {
+        "nombre": "Segunda Guerra Mundial", "scifi": False,
+        "hashtags": ["#ww2wargaming", "#ww2miniatures"],
+        "musica": [
+            ("Swing de los 40", "1940s swing big band", "el riff de metales, ~15 s"),
+            ("Marcha", "ww2 military march", "la entrada de tambores, ~15 s"),
+            ("Banda sonora bélica", "war movie soundtrack epic", "el tema principal, ~15 s"),
+        ],
+    },
+    "moderno": {
+        "nombre": "Moderno / Vietnam", "scifi": False,
+        "hashtags": ["#moderwargaming", "#vietnamwar"],
+        "musica": [
+            ("Rock de finales de los 60", "60s rock guitar", "el riff de guitarra, ~15 s"),
+            ("Tensión cinematográfica", "tension cinematic", "la subida de tensión, ~15 s"),
+            ("Psicodelia", "psychedelic rock instrumental", "la entrada de batería, ~15 s"),
+        ],
+    },
+    "scifi": {
+        "nombre": "Ciencia ficción / grimdark", "scifi": True,
+        "hashtags": ["#grimdark", "#scifiminiatures"],
+        "musica": [
+            ("Coral oscuro", "dark choir epic", "la entrada del coro, ~15 s"),
+            ("Industrial / dark ambient", "dark ambient industrial", "el golpe grave inicial, ~15 s"),
+            ("Synthwave oscuro", "dark synthwave", "la entrada del bajo, ~15 s"),
+        ],
+    },
+    "fantasia": {
+        "nombre": "Fantasía", "scifi": True,
+        "hashtags": ["#fantasyminiatures", "#fantasywargaming"],
+        "musica": [
+            ("Orquestal épico", "epic fantasy orchestral", "el crescendo, ~15 s"),
+            ("Folk fantástico", "fantasy folk tavern", "la melodía principal, ~15 s"),
+            ("Coral oscuro", "dark choir epic", "la entrada del coro, ~15 s"),
+        ],
+    },
+}
+
+# Juego / reglamento / fabricante → hashtag principal. Los handles para mencionar NO
+# se inventan: se escriben en el formulario y la app los recuerda (cuentas.json).
+JUEGOS: dict[str, dict] = {
+    "boltaction": {"nombre": "Bolt Action", "hashtag": "#boltaction"},
+    "saga": {"nombre": "SAGA", "hashtag": "#sagawargames"},
+    "hailcaesar": {"nombre": "Hail Caesar", "hashtag": "#hailcaesar"},
+    "pikeandshotte": {"nombre": "Pike & Shotte", "hashtag": "#pikeandshotte"},
+    "blackpowder": {"nombre": "Black Powder", "hashtag": "#blackpowder"},
+    "warhammer40k": {"nombre": "Warhammer 40,000", "hashtag": "#warhammer40k"},
+    "killteam": {"nombre": "Kill Team", "hashtag": "#killteam"},
+    "infinity": {"nombre": "Infinity", "hashtag": "#infinitythegame"},
+    "perry": {"nombre": "Perry Miniatures (sin reglamento)", "hashtag": "#perryminiatures"},
+    "otro": {"nombre": "Otro", "hashtag": ""},
+}
+
+HASHTAGS_HISPANOS = ["#pintarminiaturas", "#wargamesespaña"]
+HASHTAGS_COMUNIDAD = ["#tabletopgaming", "#paintedminiatures"]
+
+
+@dataclass
+class Datos:
+    """Lo que la skill pregunta a Carlos (sólo lo que falte)."""
+
+    miniatura: str = ""                 # p. ej. «Late Roman cavalry»
+    fabricante: str = ""                # fabricante o escultor (nombre)
+    menciones: list[str] = field(default_factory=list)   # @handles confirmados
+    epoca: str = "ww2"                  # clave de EPOCAS
+    juego: str = "boltaction"           # clave de JUEGOS
+    juego_otro: str = ""                # nombre del reglamento si juego == "otro"
+    ejercito: str = ""                  # ejército / banda / facción
+    tecnicas: str = ""                  # técnicas a destacar
+    pinturas: str = ""                  # marca de pintura (hashtag opcional)
+    en_curso: bool = False              # trabajo en curso (WIP)
+    notas: str = ""                     # cualquier otra cosa para el texto
+    fecha: date | None = None           # día de publicación (para #wipwednesday)
+
+    @property
+    def nombre_juego(self) -> str:
+        if self.juego == "otro":
+            return self.juego_otro.strip()
+        return JUEGOS.get(self.juego, {}).get("nombre", "")
+
+    @property
+    def es_scifi(self) -> bool:
+        return EPOCAS.get(self.epoca, {}).get("scifi", False)
+
+
+@dataclass
+class Publicacion:
+    hook: str
+    caption: str
+    alt_text: str
+    hashtags: list[str]
+    musica: list[tuple[str, str, str]]
+    formato: str
+    titulos_historia: list[str]
+    pregunta: str
+    origen: str          # «Claude» o «plantilla»
+    aviso: str = ""
+    texto: str = ""      # hook + cuerpo + pregunta, sin menciones ni hashtags
+
+
+# --------------------------------------------------------------------------- #
+# Hashtags, menciones y música
+# --------------------------------------------------------------------------- #
+
+def _etiqueta(texto: str) -> str:
+    """«Vallejo Model Color» → «#vallejomodelcolor»."""
+    limpio = re.sub(r"[^\wñÑ]", "", (texto or "").lower(), flags=re.UNICODE)
+    return f"#{limpio}" if limpio else ""
+
+
+def normalizar_menciones(texto) -> list[str]:
+    """Acepta «@a, b @c» o una lista; devuelve ['@a', '@b', '@c'] sin repetidos."""
+    if isinstance(texto, (list, tuple)):
+        partes = [str(p) for p in texto]
+    else:
+        partes = re.split(r"[\s,;]+", texto or "")
+    vistos, salida = set(), []
+    for p in partes:
+        p = p.strip().lstrip("@").strip()
+        if p and re.fullmatch(r"[A-Za-z0-9._]{1,30}", p) and p.lower() not in vistos:
+            vistos.add(p.lower())
+            salida.append(f"@{p}")
+    return salida
+
+
+def hashtags(d: Datos) -> list[str]:
+    """10–15 hashtags, de más a menos importante. Los 5 primeros: bloque principal."""
+    juego = JUEGOS.get(d.juego, {}).get("hashtag") or _etiqueta(d.nombre_juego)
+    principal = [
+        juego or "#wargaming",
+        "#28mmminiatures" if d.es_scifi else "#28mmwargaming",
+        "#warhammercommunity" if d.juego in ("warhammer40k", "killteam") else
+        ("#scifiminiatures" if d.es_scifi else "#historicalwargaming"),
+        "#miniaturepainting",
+        "#sampepainting",
+    ]
+    ampliado = list(EPOCAS.get(d.epoca, {}).get("hashtags", []))
+    ampliado += HASHTAGS_COMUNIDAD
+    if d.pinturas.strip():
+        ampliado.append(_etiqueta(d.pinturas))
+    fecha = d.fecha or date.today()
+    if d.en_curso and fecha.weekday() == 2:      # miércoles
+        ampliado.append("#wipwednesday")
+    ampliado += ["#wargaming", "#paintingminiatures"]
+    ampliado += HASHTAGS_HISPANOS
+    salida, vistos = [], set()
+    for h in principal + ampliado:
+        if h and h.lower() not in vistos:
+            vistos.add(h.lower())
+            salida.append(h)
+    return salida[:MAX_AUTOMATICOS]
+
+
+def musica(epoca: str) -> list[tuple[str, str, str]]:
+    return list(EPOCAS.get(epoca, EPOCAS["ww2"])["musica"])
+
+
+def texto_musica(opciones) -> str:
+    lineas = []
+    for i, (estilo, busqueda, fragmento) in enumerate(opciones, 1):
+        lineas.append(f"{i}. **{estilo}** · buscar «{busqueda}» · {fragmento}")
+    lineas.append("\nSugerencias: la disponibilidad depende de la biblioteca de Instagram y del país. "
+                  "La música sólo se puede añadir desde la app del móvil (el editor web no lo permite).")
+    return "\n".join(lineas)
+
+
+def formato_publicacion(n_fotos: int) -> str:
+    if n_fotos <= 0:
+        return "—"
+    if n_fotos == 1:
+        return "Foto única"
+    return f"Carrusel de {n_fotos} fotos (en el orden en que las has añadido)"
+
+
+# --------------------------------------------------------------------------- #
+# Cuentas recordadas (handles que Carlos ha confirmado)
+# --------------------------------------------------------------------------- #
+
+def ruta_cuentas() -> Path:
+    base = os.environ.get("FOTOS_MINIS_PERFILES")
+    carpeta = Path(base).parent if base else Path.home() / ".fotos-minis"
+    return carpeta / "cuentas_instagram.json"
+
+
+def cuentas() -> dict[str, list[str]]:
+    """{fabricante o reglamento: [@handles]} confirmados en publicaciones anteriores."""
+    try:
+        datos = json.loads(ruta_cuentas().read_text(encoding="utf-8"))
+        return {str(k): normalizar_menciones(v) for k, v in datos.items()} if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def recordar_cuentas(clave: str, menciones: list[str]) -> None:
+    clave = (clave or "").strip()
+    if not clave or not menciones:
+        return
+    datos = cuentas()
+    datos[clave] = normalizar_menciones(menciones)
+    p = ruta_cuentas()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(p)
+
+
+def menciones_recordadas(fabricante: str) -> list[str]:
+    clave = (fabricante or "").strip().lower()
+    for k, v in cuentas().items():
+        if k.lower() == clave:
+            return v
+    return []
+
+
+# --------------------------------------------------------------------------- #
+# Historial: menciones y hashtags usados (para los checks de preferentes)
+# --------------------------------------------------------------------------- #
+
+MAX_AUTOMATICOS = 15         # hashtags que la app pone sola
+MAX_INSTAGRAM = 30           # límite de Instagram por publicación
+
+# Para que la lista de preferentes no salga vacía la primera vez.
+HASHTAGS_COMUNES = ["#wargamer", "#miniatures", "#tabletopwargaming", "#paintingminiatures",
+                    "#wargames", "#figurepainting", "#hobbystreak", "#28mmminiatures",
+                    "#28mmwargaming", "#paintedminiatures"]
+
+
+def ruta_historial() -> Path:
+    return ruta_cuentas().with_name("historial_instagram.json")
+
+
+def _historial() -> dict:
+    try:
+        datos = json.loads(ruta_historial().read_text(encoding="utf-8"))
+        if isinstance(datos, dict):
+            datos.setdefault("hashtags", {})
+            datos.setdefault("menciones", {})
+            return datos
+    except (OSError, ValueError):
+        pass
+    return {"hashtags": {}, "menciones": {}}
+
+
+def normalizar_hashtags(texto) -> list[str]:
+    """Acepta «#a b, #c» o una lista; devuelve ['#a', '#b', '#c'] sin repetidos."""
+    partes = [str(p) for p in texto] if isinstance(texto, (list, tuple)) else re.split(r"[\s,;]+", texto or "")
+    vistos, salida = set(), []
+    for p in partes:
+        p = p.strip().lstrip("#").strip()
+        if p and re.fullmatch(r"\w{1,100}", p, flags=re.UNICODE) and p.lower() not in vistos:
+            vistos.add(p.lower())
+            salida.append(f"#{p}")
+    return salida
+
+
+def registrar_uso(menciones: list[str], hashtags_usados: list[str], hashtags_a_mano: list[str],
+                  momento: float | None = None) -> None:
+    """Cuenta cada mención y hashtag usados y anota cuándo se añadió a mano cada hashtag."""
+    import time
+    momento = time.time() if momento is None else momento
+    datos = _historial()
+    a_mano = {h.lower() for h in hashtags_a_mano}
+    for h in normalizar_hashtags(hashtags_usados):
+        e = datos["hashtags"].setdefault(h.lower(), {"texto": h, "n": 0, "ultimo": 0, "mano": 0})
+        e["n"] += 1
+        e["ultimo"] = momento
+        if h.lower() in a_mano:
+            e["mano"] = momento
+    for m in normalizar_menciones(menciones):
+        e = datos["menciones"].setdefault(m.lower(), {"texto": m, "n": 0, "ultimo": 0})
+        e["n"] += 1
+        e["ultimo"] = momento
+    p = ruta_historial()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(p)
+
+
+def hashtags_preferentes(excluir: list[str] = (), comunes: int = 10, recientes: int = 8) -> list[str]:
+    """Los más usados y los últimos añadidos a mano, sin los que ya van automáticos."""
+    fuera = {h.lower() for h in excluir}
+    entradas = list(_historial()["hashtags"].values())
+    por_uso = [e["texto"] for e in sorted(entradas, key=lambda e: (-e["n"], -e["ultimo"]))]
+    a_mano = [e["texto"] for e in sorted((e for e in entradas if e.get("mano")), key=lambda e: -e["mano"])]
+    salida, vistos = [], set(fuera)
+
+    def tomar(lista, n):
+        k = 0
+        for h in lista:
+            if k >= n:
+                break
+            if h.lower() not in vistos:
+                vistos.add(h.lower())
+                salida.append(h)
+                k += 1
+
+    tomar(a_mano, recientes)
+    tomar(por_uso + HASHTAGS_COMUNES, comunes)
+    return salida
+
+
+def menciones_conocidas() -> list[str]:
+    """Todas las cuentas confirmadas (por fabricante o usadas antes), las más usadas primero."""
+    uso = _historial()["menciones"]
+    todas = {m.lower(): m for lista in cuentas().values() for m in lista}
+    todas.update({k: v["texto"] for k, v in uso.items()})
+    return sorted(todas.values(), key=lambda m: (-uso.get(m.lower(), {}).get("n", 0), m.lower()))
+
+
+def juntar_hashtags(*grupos, limite: int = MAX_INSTAGRAM) -> list[str]:
+    return normalizar_hashtags([h for g in grupos for h in (g or [])])[:limite]
+
+
+# --------------------------------------------------------------------------- #
+# Texto con plantilla (sin conexión)
+# --------------------------------------------------------------------------- #
+
+def _recortar(texto: str, limite: int) -> str:
+    texto = " ".join(texto.split())
+    if len(texto) <= limite:
+        return texto
+    corte = texto[:limite - 1].rsplit(" ", 1)[0]
+    return corte.rstrip(",.;:") + "…"
+
+
+def _pregunta_por_defecto(d: Datos) -> str:
+    if d.en_curso:
+        return "What would you tackle next on this one?"
+    if d.nombre_juego:
+        return f"What's the one unit you never leave out of your {d.nombre_juego} lists?"
+    return "Which detail would you have painted differently?"
+
+
+def componer_texto(hook: str, cuerpo: list[str], pregunta: str) -> str:
+    bloques = [hook.strip()] + [p.strip() for p in cuerpo if p and p.strip()]
+    if pregunta.strip():
+        bloques.append(pregunta.strip())
+    return "\n\n".join(b for b in bloques if b)
+
+
+def unir_caption(texto: str, menciones: list[str], etiquetas: list[str]) -> str:
+    """Texto + menciones + hashtags (separados del texto por una línea en blanco)."""
+    bloques = [(texto or "").strip()]
+    if menciones:
+        bloques.append(" ".join(menciones))
+    caption = "\n\n".join(b for b in bloques if b)
+    if etiquetas:
+        caption += "\n\n" + " ".join(etiquetas)
+    return caption
+
+
+def componer_caption(hook: str, cuerpo: list[str], pregunta: str, menciones: list[str],
+                     etiquetas: list[str]) -> str:
+    return unir_caption(componer_texto(hook, cuerpo, pregunta), menciones, etiquetas)
+
+
+def caption_plantilla(d: Datos, n_fotos: int = 1) -> Publicacion:
+    mini = d.miniatura.strip() or "my latest miniature"
+    hook = _recortar(
+        f"{'WIP: ' if d.en_curso else ''}{mini[0].upper() + mini[1:]}"
+        + (f" for my {d.ejercito.strip()}" if d.ejercito.strip() else "")
+        + (f", ready for {d.nombre_juego}." if d.nombre_juego else "."), LIMITE_HOOK)
+    cuerpo = []
+    if d.nombre_juego or d.ejercito:
+        frase = "Painted to hit the table"
+        if d.ejercito.strip():
+            frase += f" with my {d.ejercito.strip()}"
+        if d.nombre_juego:
+            frase += f" in {d.nombre_juego}"
+        cuerpo.append(frase + ".")
+    if d.tecnicas.strip():
+        cuerpo.append(f"On the painting side I focused on {d.tecnicas.strip().rstrip('.')}.")
+    if d.fabricante.strip():
+        cuerpo.append(f"Miniature by {d.fabricante.strip()}.")
+    if d.notas.strip():
+        cuerpo.append(d.notas.strip())
+    pregunta = _pregunta_por_defecto(d)
+    etiquetas = hashtags(d)
+    texto = componer_texto(hook, cuerpo, pregunta)
+    caption = unir_caption(texto, d.menciones, etiquetas)
+    alt = _recortar(f"28mm painted miniature: {mini}"
+                    + (f" ({d.ejercito.strip()})" if d.ejercito.strip() else "")
+                    + ", photographed on a black studio background.", 220)
+    titulo = (d.ejercito or d.miniatura or "NEW ON THE TABLE").strip().upper()
+    return Publicacion(hook=hook, caption=caption, alt_text=alt, hashtags=etiquetas,
+                       musica=musica(d.epoca), formato=formato_publicacion(n_fotos),
+                       titulos_historia=[titulo] + [f"DETAIL {i}" for i in range(1, max(1, n_fotos))][:4],
+                       pregunta=pregunta, origen="plantilla", texto=texto)
+
+
+# --------------------------------------------------------------------------- #
+# Texto con Claude
+# --------------------------------------------------------------------------- #
+
+GUIA = """You write Instagram captions for @sampepainting, the account of Carlos, a hobbyist who
+paints and plays 28mm miniatures from historical periods and science fiction. He posts as a
+painter and player, never as a brand, shop or commission painter.
+
+Voice: first person, warm, from the gaming table and the workbench. No sales language, no
+tutorial pose. 0-2 emojis at most.
+
+Structure (all in English):
+1. hook: at most 125 characters (what shows before "more"): what it is + a striking detail
+   or a gaming hook.
+2. body: 2-3 short paragraphs: table and period context (army/warband, ruleset, one brief
+   and correct historical or lore fact; if you are not sure about a fact, leave it out), then
+   1-2 first-person sentences about the technique he tried or what stands out.
+3. question: a real question to the community.
+Never invent Instagram handles or hashtags: they are added separately.
+
+Also return:
+- alt_text: brief English alt text describing the photos (max ~200 characters).
+- story_titles: 3-5 very short uppercase titles (1-3 words) for vertical story screens: the
+  first names the unit/warband for the cover, the rest one per figure or detail, ideally
+  echoing the question (e.g. THE SPEAR / THE SHADOW / THE SWORD).
+- format: "single photo", "carousel" or "reel" with a short reason in Spanish if several
+  photos show the same figure or unit (suggest a carousel then)."""
+
+ESQUEMA = {
+    "type": "object",
+    "properties": {
+        "hook": {"type": "string"},
+        "body": {"type": "array", "items": {"type": "string"}},
+        "question": {"type": "string"},
+        "alt_text": {"type": "string"},
+        "story_titles": {"type": "array", "items": {"type": "string"}},
+        "format": {"type": "string"},
+    },
+    "required": ["hook", "body", "question", "alt_text", "story_titles", "format"],
+    "additionalProperties": False,
+}
+
+
+def _imagen_para_claude(ruta: str | Path, lado: int = 1568) -> dict:
+    im = ImageOps.exif_transpose(Image.open(ruta)).convert("RGB")
+    im.thumbnail((lado, lado))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=88)
+    return {"type": "image",
+            "source": {"type": "base64", "media_type": "image/jpeg",
+                       "data": base64.standard_b64encode(buf.getvalue()).decode("ascii")}}
+
+
+def _pedido(d: Datos, n_fotos: int, anteriores: str = "") -> str:
+    lineas = [f"Photos attached: {n_fotos}."]
+    pares = [("Miniature", d.miniatura), ("Manufacturer / sculptor", d.fabricante),
+             ("Period", EPOCAS.get(d.epoca, {}).get("nombre", "")), ("Ruleset", d.nombre_juego),
+             ("Army / warband / faction", d.ejercito), ("Techniques to highlight", d.tecnicas),
+             ("Paints used", d.pinturas), ("Work in progress", "yes" if d.en_curso else "no"),
+             ("Other notes from Carlos", d.notas)]
+    lineas += [f"{k}: {v.strip()}" for k, v in pares if v and v.strip()]
+    if anteriores.strip():
+        lineas.append("Recent captions (vary the hook and the question, do not repeat them):\n"
+                      + anteriores.strip())
+    return "\n".join(lineas)
+
+
+def hay_claude() -> bool:
+    try:
+        import anthropic  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=None) -> Publicacion:
+    """Redacta el texto con Claude mirando las fotos. Lanza excepción si no se puede."""
+    import anthropic
+
+    cliente = cliente or anthropic.Anthropic()
+    contenido = [_imagen_para_claude(f) for f in fotos[:6]]
+    contenido.append({"type": "text", "text": _pedido(d, len(fotos), anteriores)})
+    respuesta = cliente.messages.create(
+        model=MODELO_CLAUDE,
+        max_tokens=16000,
+        system=GUIA,
+        output_config={"effort": "medium",
+                       "format": {"type": "json_schema", "schema": ESQUEMA}},
+        messages=[{"role": "user", "content": contenido}],
+    )
+    if respuesta.stop_reason == "refusal":
+        raise RuntimeError("Claude no ha redactado el texto.")
+    texto = next(b.text for b in respuesta.content if b.type == "text")
+    r = json.loads(texto)
+    etiquetas = hashtags(d)
+    hook = r["hook"].strip()
+    aviso = f"El hook tiene {len(hook)} caracteres (máximo {LIMITE_HOOK})." if len(hook) > LIMITE_HOOK else ""
+    texto = componer_texto(hook, r["body"], r["question"])
+    caption = unir_caption(texto, d.menciones, etiquetas)
+    titulos = [t.strip().upper() for t in r["story_titles"] if t.strip()][:5]
+    return Publicacion(hook=hook, caption=caption, alt_text=r["alt_text"].strip(), hashtags=etiquetas,
+                       musica=musica(d.epoca), formato=r["format"].strip() or formato_publicacion(len(fotos)),
+                       titulos_historia=titulos or [(d.ejercito or d.miniatura).upper()],
+                       pregunta=r["question"].strip(), origen="Claude", aviso=aviso, texto=texto)
+
+
+def preparar(d: Datos, fotos: list[str], usar_claude: bool = True, anteriores: str = "") -> Publicacion:
+    """Texto con Claude si se puede; si no, con plantilla (y lo dice en ``aviso``)."""
+    if usar_claude and fotos and hay_claude():
+        try:
+            return caption_claude(d, fotos, anteriores)
+        except Exception as e:  # noqa: BLE001 - sin credenciales, sin red, etc.
+            p = caption_plantilla(d, len(fotos))
+            motivo = str(e)
+            if "authentication" in motivo.lower() or "api_key" in motivo.lower():
+                motivo = ("no hay clave de la API de Anthropic: define ANTHROPIC_API_KEY "
+                          "o ejecuta «ant auth login»")
+            p.aviso = f"No se pudo usar Claude ({motivo}); texto hecho con plantilla."
+            return p
+    p = caption_plantilla(d, len(fotos))
+    if usar_claude and not hay_claude():
+        p.aviso = "Falta el paquete «anthropic»; texto hecho con plantilla."
+    return p
+
+
+# --------------------------------------------------------------------------- #
+# Historias 1080×1920
+# --------------------------------------------------------------------------- #
+
+_FUENTES_SERIF = [
+    "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
+    "/Library/Fonts/Georgia Bold.ttf",
+    "C:/Windows/Fonts/georgiab.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+]
+_FUENTES_SANS = [
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "C:/Windows/Fonts/arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+]
+
+
+def _fuente(candidatas: list[str], tam: int) -> ImageFont.ImageFont:
+    for c in candidatas:
+        if Path(c).exists():
+            try:
+                return ImageFont.truetype(c, tam)
+            except OSError:
+                continue
+    return ImageFont.load_default(tam)
+
+
+def color_acento(im: Image.Image) -> tuple[int, int, int]:
+    """Color vivo de la figura: el tono más frecuente entre los píxeles saturados y
+    no oscuros del centro de la foto (el fondo negro de estudio no cuenta)."""
+    peq = im.convert("RGB").copy()
+    peq.thumbnail((200, 200))
+    w, h = peq.size
+    centro = np.asarray(peq.crop((w // 6, h // 6, w - w // 6, h - h // 6)).convert("HSV")).reshape(-1, 3)
+    vivos = centro[(centro[:, 1] > 90) & (centro[:, 2] > 90)]
+    if len(vivos) < 20:
+        return (212, 175, 55)          # dorado por defecto
+    tonos = np.bincount(vivos[:, 0] // 8, minlength=32)
+    mejor = int(np.argmax(tonos))
+    sel = vivos[vivos[:, 0] // 8 == mejor]
+    hsv = np.array([[[int(np.median(sel[:, 0])), 200, 235]]], dtype=np.uint8)
+    r, g, b = Image.fromarray(hsv, "HSV").convert("RGB").getpixel((0, 0))
+    return (r, g, b)
+
+
+def _fondo() -> Image.Image:
+    w, h = TAM_HISTORIA
+    y = np.linspace(0, 1, h)[:, None]
+    x = np.linspace(-1, 1, w)[None, :]
+    luz = 34 * np.exp(-((y - 0.45) ** 2) / 0.08 - (x ** 2) / 0.6)
+    arr = np.clip(6 + luz, 0, 255).astype(np.uint8)
+    return Image.fromarray(np.dstack([arr] * 3), "RGB")
+
+
+def _texto_centrado(dib: ImageDraw.ImageDraw, y: int, texto: str, fuente, color, ancho_max: int) -> int:
+    """Dibuja centrado (reduciendo la fuente si no cabe). Devuelve la y inferior."""
+    tam = fuente.size if hasattr(fuente, "size") else 40
+    while tam > 20:
+        caja = dib.textbbox((0, 0), texto, font=fuente)
+        if caja[2] - caja[0] <= ancho_max:
+            break
+        tam = int(tam * 0.9)
+        fuente = fuente.font_variant(size=tam) if hasattr(fuente, "font_variant") else fuente
+    caja = dib.textbbox((0, 0), texto, font=fuente)
+    x = (TAM_HISTORIA[0] - (caja[2] - caja[0])) // 2 - caja[0]
+    dib.text((x, y - caja[1]), texto, font=fuente, fill=color)
+    return y + (caja[3] - caja[1])
+
+
+def pantalla_historia(foto: Image.Image, titulo: str, subtitulo: str, pie: str,
+                      acento: tuple[int, int, int], hueco_encuesta: bool = False) -> Image.Image:
+    w, h = TAM_HISTORIA
+    lienzo = _fondo()
+    dib = ImageDraw.Draw(lienzo)
+    margen = 70
+    # Foto a ancho completo en el centro (en la última se deja libre el tercio inferior).
+    alto_max = int(h * (0.50 if hueco_encuesta else 0.62))
+    foto = ImageOps.exif_transpose(foto).convert("RGB")
+    escala = min(w / foto.width, alto_max / foto.height)
+    foto = foto.resize((max(1, round(foto.width * escala)), max(1, round(foto.height * escala))), Image.LANCZOS)
+    arriba = 380
+    centro_y = arriba + (alto_max - foto.height) // 2 if hueco_encuesta else (h - foto.height) // 2 + 40
+    lienzo.paste(foto, ((w - foto.width) // 2, max(arriba, centro_y)))
+    y = _texto_centrado(dib, 150, titulo, _fuente(_FUENTES_SERIF, 96), (255, 255, 255), w - 2 * margen)
+    if subtitulo:
+        _texto_centrado(dib, y + 34, subtitulo, _fuente(_FUENTES_SANS, 44), acento, w - 2 * margen)
+    y_pie = h - (720 if hueco_encuesta else 230)
+    if pie:
+        _texto_centrado(dib, y_pie, pie, _fuente(_FUENTES_SANS, 38), (200, 200, 200), w - 2 * margen)
+    _texto_centrado(dib, y_pie + 64, CUENTA, _fuente(_FUENTES_SANS, 40), acento, w - 2 * margen)
+    return lienzo
+
+
+def historias(fotos: list[str], titulos: list[str], subtitulo: str = "", reglamento: str = "",
+              maximo: int = 5) -> list[Image.Image]:
+    """3–5 pantallas: portada con la primera foto (la de grupo) y una por foto después."""
+    if not fotos:
+        return []
+    imgs = [Image.open(f) for f in fotos[:maximo]]
+    acento = color_acento(imgs[0])
+    pie = f"{reglamento} · 28mm" if reglamento else "28mm"
+    titulos = [t for t in titulos if t] or ["NEW ON THE TABLE"]
+    pantallas = []
+    total = len(imgs)
+    for i, im in enumerate(imgs):
+        titulo = titulos[i] if i < len(titulos) else titulos[-1]
+        sub = subtitulo if i == 0 else ""
+        pantallas.append(pantalla_historia(im, titulo, sub, pie, acento, hueco_encuesta=(i == total - 1)))
+    return pantallas
+
+
+def instrucciones_historia(menciones: list[str], pregunta: str, musica_elegida: str = "") -> str:
+    m = " ".join(menciones) if menciones else "(fabricante)"
+    return "\n".join([
+        "Publícala desde la app del móvil (el navegador no permite crear historias):",
+        f"1. Primera pantalla: sticker de música ({musica_elegida or 'la opción elegida para el post'}).",
+        f"2. Menciones: {m}.",
+        f"3. Encuesta o pregunta: «{pregunta}».",
+        "4. Última pantalla (tercio inferior libre): sticker de enlace a la publicación, o "
+        "«Añadir publicación a tu historia» desde el avión de papel del post.",
+        "Alternativa rápida: compartir el post a la historia (avión de papel → Añadir a tu historia) "
+        "con sticker de música y de encuesta.",
+    ])
+
+
+# --------------------------------------------------------------------------- #
+# Exportar
+# --------------------------------------------------------------------------- #
+
+def _nombre_carpeta(d: Datos, hoy: date | None = None) -> str:
+    hoy = hoy or date.today()
+    base = re.sub(r"[^\w\- ]", "", (d.miniatura or d.ejercito or "publicacion"), flags=re.UNICODE).strip()
+    return f"{hoy.isoformat()} {base[:40] or 'publicacion'}"
+
+
+def exportar(destino: Path, d: Datos, pub: Publicacion, fotos: list[str],
+             pantallas: list[Image.Image], hoy: date | None = None) -> Path:
+    """Guarda todo en ``destino/Instagram/<fecha> <miniatura>/``: fotos numeradas en el
+    orden del carrusel, pantallas de historia y un publicacion.txt listo para copiar."""
+    carpeta = Path(destino) / "Instagram" / _nombre_carpeta(d, hoy)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    for i, f in enumerate(fotos, 1):
+        im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
+        im.save(carpeta / f"{i:02d}.jpg", "JPEG", quality=95)
+    for i, p in enumerate(pantallas, 1):
+        p.save(carpeta / f"historia_{i:02d}.png")
+    texto = "\n".join([
+        f"FORMATO: {pub.formato}",
+        "",
+        "CAPTION",
+        "-------",
+        pub.caption,
+        "",
+        "ALT TEXT",
+        "--------",
+        pub.alt_text,
+        "",
+        "MÚSICA (sugerencias)",
+        "--------------------",
+        *[f"{i}. {e} · buscar «{b}» · {fr}" for i, (e, b, fr) in enumerate(pub.musica, 1)],
+        "",
+        "HISTORIA",
+        "--------",
+        instrucciones_historia(normalizar_menciones(re.findall(r"@[\w.]+", pub.caption)), pub.pregunta),
+    ])
+    (carpeta / "publicacion.txt").write_text(texto + "\n", encoding="utf-8")
+    (carpeta / "publicacion.json").write_text(
+        json.dumps({"datos": {**asdict(d), "fecha": (d.fecha or hoy or date.today()).isoformat()},
+                    "publicacion": asdict(pub)}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return carpeta
+
+
+def captions_anteriores(destino: Path, n: int = 3) -> str:
+    """Hooks y preguntas de las últimas publicaciones exportadas, para no repetirlos."""
+    raiz = Path(destino) / "Instagram"
+    if not raiz.is_dir():
+        return ""
+    salida = []
+    for j in sorted(raiz.glob("*/publicacion.json"), reverse=True)[:n]:
+        try:
+            pub = json.loads(j.read_text(encoding="utf-8"))["publicacion"]
+            salida.append(f"- hook: {pub['hook']} | question: {pub['pregunta']}")
+        except (OSError, ValueError, KeyError):
+            continue
+    return "\n".join(salida)
