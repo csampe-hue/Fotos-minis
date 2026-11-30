@@ -34,7 +34,7 @@ GUION = r'''#!/bin/bash
 PROYECTO={proyecto}
 LOG="$HOME/.fotos-minis/app.log"
 mkdir -p "$HOME/.fotos-minis"
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.claude/local:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 aviso() {{
     osascript -e "display alert \"Fotos Minis\" message \"$1\" as critical" >/dev/null 2>&1

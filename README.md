@@ -294,6 +294,12 @@ que la skill «sampepainting-post»:
   Bugeisha (`recursos/instagram/registro-publicaciones.json`); las tuyas se guardan en
   `registro_publicaciones.json` junto a los perfiles.
 
+Claude Code es el programa «claude» de la Terminal (la app de escritorio de Claude sola no
+basta). La app lo busca en el PATH, en las rutas habituales y en la copia que descarga la app de
+escritorio; si no lo encuentra, en «Ruta de Claude Code» puedes escribir dónde está (`which claude`).
+Para instalarlo: `curl -fsSL https://claude.ai/install.sh | bash` y luego `claude` una vez para
+iniciar sesión.
+
 La app no publica ni programa sola: se hace desde Instagram (en el navegador, «Programar
 contenido» en Detalles; la música y las historias, desde la app del móvil). El historial de
 menciones y hashtags se guarda junto a los perfiles (`historial_instagram.json` y

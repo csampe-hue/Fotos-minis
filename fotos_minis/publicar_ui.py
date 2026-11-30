@@ -146,6 +146,18 @@ def componer(texto, marcadas, nuevas, auto, preferentes, a_mano):
     return caption, info
 
 
+def _claude_indicada() -> str:
+    from . import preferencias
+    return preferencias.claude_code()
+
+
+def _estado_claude_code() -> str:
+    ruta = ig.buscar_claude_code()
+    if ruta:
+        return f"✅ Claude Code encontrado en `{ruta}`."
+    return "⚠️ No encuentro Claude Code en este ordenador. " + ig.INSTALAR_CLAUDE_CODE
+
+
 def _libreria_actual() -> str:
     from . import preferencias
     return preferencias.libreria_instagram()
@@ -222,6 +234,11 @@ def construir(carpeta_fotos: Callable[[], Path]):
             usar_claude = gr.Checkbox(label="Redactar el texto con Claude (mira las fotos)", value=True,
                                       info="Usa Claude Code de este ordenador con tu suscripción (sin clave "
                                            "de API). Si no está, usa una plantilla.")
+            with gr.Accordion("Ruta de Claude Code", open=False):
+                ruta_claude = gr.Textbox(label="Programa «claude» (vacío: buscarlo solo)", max_lines=1,
+                                         value=_claude_indicada,
+                                         placeholder="p. ej. /Users/tu_usuario/.local/bin/claude")
+                estado_claude = gr.Markdown(_estado_claude_code)
             b_preparar = gr.Button("Preparar publicación", variant="primary")
             b_prompt = gr.Button("Copiar prompt para claude.ai", size="sm")
             gr.Markdown("Alternativa sin Claude Code: copia el prompt, pégalo en claude.ai adjuntando las "
@@ -315,6 +332,15 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 gr.update(choices=ig.catalogo_hashtags(excluir=auto or []),
                           value=ig.normalizar_hashtags(a_mano or [])),
                 _info_libreria(), filtrar_juegos(ep, todos, actual), ig.tabla_registro())
+
+    def cambiar_claude(texto):
+        from . import preferencias
+        try:
+            texto = preferencias.fijar_claude_code(texto)
+        except ValueError as e:
+            gr.Warning(str(e))
+            return gr.skip(), _estado_claude_code()
+        return texto, _estado_claude_code()
 
     def cambiar_libreria(texto):
         from . import preferencias
@@ -505,6 +531,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, menciones_chk,
                               menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
                     [guardado, registrado])
+    ruta_claude.submit(cambiar_claude, ruta_claude, [ruta_claude, estado_claude], queue=False)
+    ruta_claude.blur(cambiar_claude, ruta_claude, [ruta_claude, estado_claude], queue=False)
     b_registro.click(guardar_registro, [fotos, caption, enlace_post, titulo_post, galeria, *campos],
                      [tabla_registro, enlace_post])
     listas = [menciones_chk, tags_pref, tags_mano, info_libreria, juego, tabla_registro]
