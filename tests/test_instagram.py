@@ -290,3 +290,24 @@ def test_tabla_de_reglamentos_del_md(tmp_path, monkeypatch):
     assert [n for n, _ in ig.juegos_para("medieval")] == ["Lion Rampant", "Otro"]
     assert [n for n, _ in ig.juegos_para("fantasia")] == ["Frostgrave", "Otro"]
     assert ig._epocas_de("históricas") == ig.HISTORICAS and ig._epocas_de("Japón, ww2") == ["japon", "ww2"]
+
+
+def test_registro_incluye_onna_bugeisha_y_guarda(tmp_path, monkeypatch):
+    from datetime import date
+    from fotos_minis import instagram as ig
+    monkeypatch.setenv("FOTOS_MINIS_PERFILES", str(tmp_path / "perfiles.json"))
+    reg = ig.leer_registro()
+    assert reg[0]["titulo"] == "Onna Bugeisha"
+    assert reg[0]["enlace"].startswith("https://www.instagram.com/sampepainting/p/")
+    ig.anadir_al_registro("Late Roman cavalry", "Hail Caesar", "Carrusel 5 fotos", "https://x.test/p/1",
+                          hoy=date(2026, 12, 1))
+    ig.anadir_al_registro("Late Roman cavalry", "Hail Caesar", "Carrusel 6 fotos", "https://x.test/p/1",
+                          hoy=date(2026, 12, 1))
+    reg = ig.leer_registro()
+    assert [e["titulo"] for e in reg] == ["Late Roman cavalry", "Onna Bugeisha"]
+    assert reg[0]["formato"] == "Carrusel 6 fotos"
+    tabla = ig.tabla_registro()
+    assert "Onna Bugeisha" in tabla and "[Abrir](https://x.test/p/1)" in tabla
+    import pytest
+    with pytest.raises(ValueError):
+        ig.anadir_al_registro("x", "", "", "http://inseguro")

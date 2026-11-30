@@ -192,7 +192,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
             b_ultimas = gr.Button("Añadir las últimas procesadas (24 h)", size="sm")
         with gr.Column(scale=3, min_width=420):
             vista = gr.Gallery(label="Carrusel (en orden de publicación; pulsa una foto para moverla o quitarla)",
-                               columns=8, rows=1, height=190, object_fit="cover", allow_preview=False,
+                               columns=8, rows=1, height=190, object_fit="contain", allow_preview=False,
                                elem_id="vista-carrusel")
             with gr.Row(equal_height=True):
                 b_antes = gr.Button("◀ Antes", size="sm", min_width=60)
@@ -273,10 +273,20 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 with gr.Row():
                     titulos = gr.Textbox(label="Títulos de las pantallas (uno por línea)", lines=4)
                     subtitulo = gr.Textbox(label="Subtítulo de la portada", lines=1)
-                b_historias = gr.Button("Rehacer pantallas", size="sm")
-                galeria = gr.Gallery(label="Pantallas 1080×1920", columns=5, height=420,
-                                     object_fit="contain", preview=False)
+                b_historias = gr.Button("Generar historia desde el carrusel", size="sm")
+                galeria = gr.Gallery(label="Pantallas 1080×1920 (se hacen solas con las fotos del carrusel: "
+                                           "portada con la 1.ª y una pantalla por foto, hasta 5)",
+                                     columns=5, height=420, object_fit="contain", preview=False,
+                                     interactive=False)
                 instrucciones = gr.Markdown()
+            with gr.Accordion("Registro de publicaciones", open=False):
+                gr.Markdown("Cuando la publiques, pega aquí el enlace del post y guárdala en el registro.")
+                with gr.Row():
+                    enlace_post = gr.Textbox(label="Enlace del post",
+                                             placeholder="https://www.instagram.com/sampepainting/p/…")
+                    titulo_post = gr.Textbox(label="Título corto", placeholder="Onna Bugeisha")
+                b_registro = gr.Button("Guardar en el registro", variant="primary", size="sm")
+                tabla_registro = gr.Markdown(ig.tabla_registro)
     pregunta = gr.State("")
     registrado = gr.State("")
 
@@ -302,7 +312,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 gr.update(choices=ig.hashtags_preferentes(excluir=auto or []), value=[]),
                 gr.update(choices=ig.catalogo_hashtags(excluir=auto or []),
                           value=ig.normalizar_hashtags(a_mano or [])),
-                _info_libreria(), filtrar_juegos(ep, todos, actual))
+                _info_libreria(), filtrar_juegos(ep, todos, actual), ig.tabla_registro())
 
     def cambiar_libreria(texto):
         from . import preferencias
@@ -360,9 +370,19 @@ def construir(carpeta_fotos: Callable[[], Path]):
         return gr.update(choices=ig.catalogo_menciones(), value=limpias)
 
     def hacer_pantallas(rutas, lista_titulos, sub, *valores):
+        """Pantallas de la historia a partir de las fotos del carrusel (como la skill):
+        portada con la primera y una por foto, hasta 5. Sin títulos escritos, se usan el
+        ejército o la miniatura para la portada y «DETAIL n» para las demás."""
         d = _datos(*valores)
+        rutas = _fotos(rutas)
+        if not rutas:
+            return []
         titulos_ = [t.strip().upper() for t in (lista_titulos or "").splitlines() if t.strip()]
-        pantallas = ig.historias(_fotos(rutas), titulos_, sub or "", d.nombre_juego)
+        if not titulos_:
+            titulos_ = [(d.ejercito or d.miniatura or "NEW ON THE TABLE").strip().upper()] + \
+                       [f"DETAIL {k}" for k in range(1, min(len(rutas), 5))]
+        sub = sub or d.ejercito or d.nombre_juego or ""
+        pantallas = ig.historias(rutas, titulos_, sub, d.nombre_juego)
         tmp = Path(tempfile.mkdtemp(prefix="historia_"))
         rutas_png = []
         for i, p in enumerate(pantallas, 1):
@@ -438,6 +458,20 @@ def construir(carpeta_fotos: Callable[[], Path]):
         ya = registrar(cap, ya, d.fabricante, marcadas, nuevas, auto, pref, a_mano)
         return f"Guardado en `{mostrar}` (fotos numeradas, historia y publicacion.txt).", ya
 
+    def guardar_registro(lista, cap, enlace, titulo_corto, pngs, *valores):
+        d = _datos(*valores)
+        rutas = _fotos(lista)
+        n = len(rutas)
+        formato = (f"Carrusel {n} fotos" if n > 1 else "Foto única" if n == 1 else "Publicación") + \
+                  (" + historia" if pngs else "")
+        titulo_ = (titulo_corto or "").strip() or d.ejercito or d.miniatura
+        try:
+            ig.anadir_al_registro(titulo_, d.nombre_juego, formato, enlace, cap or "")
+        except ValueError as e:
+            raise gr.Error(str(e))
+        gr.Info("Guardado en el registro de publicaciones.")
+        return ig.tabla_registro(), ""
+
     juego.change(lambda j: gr.update(visible=j == "otro"), juego, juego_otro, queue=False)
 
     epoca.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
@@ -451,6 +485,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_despues.click(lambda l, i: mover(l, i, 1), [fotos, elegida], carrusel, queue=False)
     b_quitar.click(quitar, [fotos, elegida], carrusel, queue=False)
     b_vaciar.click(lambda: ([], None, *vista_carrusel([])), None, carrusel, queue=False)
+    # La historia sigue al carrusel: cada cambio de fotos o de orden rehace las pantallas.
+    fotos.change(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria, show_progress="hidden")
     texto.input(_info_hook, texto, info_hook, queue=False, show_progress="hidden")
     menciones_chk.change(guardar_nuevas, menciones_chk, menciones_chk, queue=False)
     for c in seleccion:
@@ -468,7 +504,9 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, menciones_chk,
                               menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
                     [guardado, registrado])
-    listas = [menciones_chk, tags_pref, tags_mano, info_libreria, juego]
+    b_registro.click(guardar_registro, [fotos, caption, enlace_post, titulo_post, galeria, *campos],
+                     [tabla_registro, enlace_post])
+    listas = [menciones_chk, tags_pref, tags_mano, info_libreria, juego, tabla_registro]
     entradas_listas = [menciones_chk, tags_auto, tags_mano, epoca, todos_juegos, juego]
     libreria.submit(cambiar_libreria, libreria, libreria).then(cargar_listas, entradas_listas, listas)
     libreria.blur(cambiar_libreria, libreria, libreria).then(cargar_listas, entradas_listas, listas)

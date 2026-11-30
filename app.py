@@ -393,7 +393,16 @@ CSS = """
 #cabecera p { margin: 0; opacity: .75; }
 #boton-cerrar, #boton-inicio { align-self: center; }
 #fila-carrusel { align-items: stretch; }
-#vista-carrusel .grid-wrap { overflow-x: auto; }
+/* Vista previa del carrusel: una fila de miniaturas con el alto de la caja (sin scroll
+   vertical); si no caben a lo ancho, se desplaza en horizontal. */
+#vista-carrusel .grid-wrap { overflow-x: auto !important; overflow-y: hidden !important; }
+#vista-carrusel .grid-container { display: flex !important; flex-wrap: nowrap !important; gap: 8px;
+  height: 100% !important; box-sizing: border-box; align-items: stretch; }
+#vista-carrusel .gallery-item { height: 100% !important; width: auto !important; min-width: 0 !important;
+  max-width: none !important; flex: 0 0 auto !important; }
+#vista-carrusel .thumbnail-item { height: 100% !important; width: auto !important; aspect-ratio: auto !important; }
+#vista-carrusel .thumbnail-item img { height: 100% !important; width: auto !important; max-width: none !important;
+  object-fit: contain !important; }
 #info-carrusel { flex: 3 1 260px !important; }
 #info-carrusel p { margin: 6px 0 0; font-size: 13px; }
 #inicio { max-width: 980px; margin: 6vh auto 0; }
