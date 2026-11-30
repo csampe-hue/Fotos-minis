@@ -326,6 +326,8 @@ class Publicacion:
     origen: str          # «Claude» o «plantilla»
     aviso: str = ""
     texto: str = ""      # hook + cuerpo + pregunta, sin menciones ni hashtags
+    historia: list = field(default_factory=list)   # [(foto 1-based, TÍTULO, subtítulo)] que propone Claude
+    encuesta: list = field(default_factory=list)   # opciones del sticker de encuesta
 
 
 # --------------------------------------------------------------------------- #
@@ -823,9 +825,17 @@ Never invent Instagram handles or hashtags: they are added separately.
 
 Also return:
 - alt_text: brief English alt text describing the photos (max ~200 characters).
-- story_titles: 3-5 very short uppercase titles (1-3 words) for vertical story screens: the
-  first names the unit/warband for the cover, the rest one per figure or detail, ideally
-  echoing the question (e.g. THE SPEAR / THE SHADOW / THE SWORD).
+- story: the Instagram story that goes with the post (vertical 1080x1920 screens, studio
+  background, the app draws them with the photos you choose):
+  - frames: 3-5 screens (never more than the photos available). "photo" is the 1-based
+    number of the photo in the order given. The first is the cover: the group photo or the
+    best one, with the unit/warband name in UPPERCASE as title. Then one figure or detail per
+    screen, each with a very short UPPERCASE title (1-3 words) that echoes the question of the
+    post (e.g. THE SPEAR / THE SHADOW / THE SWORD), and a brief lowercase subtitle (2-6 words,
+    e.g. "new on my painting table", "kunoichi with kusarigama"). Do not repeat a photo unless
+    there are fewer photos than screens. Never use a photo that Carlos's notes mark as sensitive.
+  - poll_options: 2-4 short options for a poll sticker on the last screen, answering the
+    question of the post (e.g. the names used as titles).
 - format: "single photo", "carousel" or "reel" with a short reason in Spanish if several
   photos show the same figure or unit (suggest a carousel then)."""
 
@@ -836,10 +846,22 @@ ESQUEMA = {
         "body": {"type": "array", "items": {"type": "string"}},
         "question": {"type": "string"},
         "alt_text": {"type": "string"},
-        "story_titles": {"type": "array", "items": {"type": "string"}},
+        "story": {
+            "type": "object",
+            "properties": {
+                "frames": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"photo": {"type": "integer"}, "title": {"type": "string"},
+                                   "subtitle": {"type": "string"}},
+                    "required": ["photo", "title", "subtitle"], "additionalProperties": False}},
+                "poll_options": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["frames", "poll_options"],
+            "additionalProperties": False,
+        },
         "format": {"type": "string"},
     },
-    "required": ["hook", "body", "question", "alt_text", "story_titles", "format"],
+    "required": ["hook", "body", "question", "alt_text", "story", "format"],
     "additionalProperties": False,
 }
 
@@ -982,12 +1004,54 @@ def _publicacion_de(d: Datos, r: dict, n_fotos: int, origen: str) -> Publicacion
     hook = str(r["hook"]).strip()
     aviso = f"El hook tiene {len(hook)} caracteres (máximo {LIMITE_HOOK})." if len(hook) > LIMITE_HOOK else ""
     texto = componer_texto(hook, list(r.get("body") or []), str(r.get("question", "")))
-    titulos = [str(t).strip().upper() for t in (r.get("story_titles") or []) if str(t).strip()][:5]
+    historia = guion_de_claude(r, n_fotos)
+    titulos = [t for _, t, _ in historia] or \
+        [str(t).strip().upper() for t in (r.get("story_titles") or []) if str(t).strip()][:5]
+    encuesta = [str(o).strip() for o in ((r.get("story") or {}).get("poll_options") or []) if str(o).strip()][:4]
     return Publicacion(hook=hook, caption=unir_caption(texto, d.menciones, etiquetas),
                        alt_text=str(r.get("alt_text", "")).strip(), hashtags=etiquetas,
                        musica=musica(d.epoca), formato=str(r.get("format", "")).strip() or formato_publicacion(n_fotos),
                        titulos_historia=titulos or [(d.ejercito or d.miniatura or "NEW ON THE TABLE").upper()],
-                       pregunta=str(r.get("question", "")).strip(), origen=origen, aviso=aviso, texto=texto)
+                       pregunta=str(r.get("question", "")).strip(), origen=origen, aviso=aviso, texto=texto,
+                       historia=historia, encuesta=encuesta)
+
+
+def guion_de_claude(r: dict, n_fotos: int, maximo: int = 5) -> list[tuple[int, str, str]]:
+    """Pantallas que propone Claude: [(foto 1-based, TÍTULO, subtítulo)], con fotos válidas."""
+    salida = []
+    for f in ((r.get("story") or {}).get("frames") or []):
+        if not isinstance(f, dict):
+            continue
+        try:
+            foto = int(f.get("photo", 0))
+        except (TypeError, ValueError):
+            continue
+        titulo = str(f.get("title", "")).strip().upper()
+        if 1 <= foto <= max(n_fotos, 1) and titulo:
+            salida.append((foto, titulo, str(f.get("subtitle", "")).strip()))
+    return salida[:maximo]
+
+
+def guion_a_texto(guion: list[tuple[int, str, str]]) -> str:
+    """Una línea por pantalla: «foto | TÍTULO | subtítulo» (editable en la app)."""
+    return "\n".join(f"{foto} | {titulo} | {sub}".rstrip(" |") for foto, titulo, sub in guion)
+
+
+def leer_guion(texto: str, n_fotos: int, maximo: int = 5) -> list[tuple[int, str, str]]:
+    """Lee el guion editable. Admite «foto | TÍTULO | subtítulo» o sólo un título por línea
+    (entonces la foto es la de su posición). Las fotos que ya no existen se descartan."""
+    salida = []
+    for i, linea in enumerate(l for l in (texto or "").splitlines() if l.strip()):
+        partes = [p.strip() for p in linea.split("|")]
+        if partes[0].isdigit():
+            foto, resto = int(partes[0]), partes[1:]
+        else:
+            foto, resto = i + 1, partes
+        titulo = (resto[0] if resto else "").upper()
+        sub = resto[1] if len(resto) > 1 else ""
+        if 1 <= foto <= n_fotos and titulo:
+            salida.append((foto, titulo, sub))
+    return salida[:maximo]
 
 
 def prompt_para_claude_ai(d: Datos, n_fotos: int, anteriores: str = "") -> str:
@@ -1129,10 +1193,18 @@ def pantalla_historia(foto: Image.Image, titulo: str, subtitulo: str, pie: str,
 
 
 def historias(fotos: list[str], titulos: list[str], subtitulo: str = "", reglamento: str = "",
-              maximo: int = 5) -> list[Image.Image]:
-    """3–5 pantallas: portada con la primera foto (la de grupo) y una por foto después."""
+              maximo: int = 5, guion: list[tuple[int, str, str]] | None = None) -> list[Image.Image]:
+    """3–5 pantallas: portada con la primera foto (la de grupo) y una por foto después.
+    Con ``guion`` (lo que propone Claude) cada pantalla lleva su foto, título y subtítulo."""
     if not fotos:
         return []
+    guion = [g for g in (guion or []) if 1 <= g[0] <= len(fotos)][:maximo]
+    if guion:
+        acento = color_acento(Image.open(fotos[guion[0][0] - 1]))
+        pie = f"{reglamento} · 28mm" if reglamento else "28mm"
+        return [pantalla_historia(Image.open(fotos[foto - 1]), titulo, sub or (subtitulo if i == 0 else ""),
+                                  pie, acento, hueco_encuesta=(i == len(guion) - 1))
+                for i, (foto, titulo, sub) in enumerate(guion)]
     imgs = [Image.open(f) for f in fotos[:maximo]]
     acento = color_acento(imgs[0])
     pie = f"{reglamento} · 28mm" if reglamento else "28mm"
@@ -1146,13 +1218,15 @@ def historias(fotos: list[str], titulos: list[str], subtitulo: str = "", reglame
     return pantallas
 
 
-def instrucciones_historia(menciones: list[str], pregunta: str, musica_elegida: str = "") -> str:
+def instrucciones_historia(menciones: list[str], pregunta: str, musica_elegida: str = "",
+                           encuesta: list[str] | None = None) -> str:
     m = " ".join(menciones) if menciones else "(fabricante)"
+    opciones = f" → {' / '.join(encuesta)}" if encuesta else ""
     return "\n".join([
         "Publícala desde la app del móvil (el navegador no permite crear historias):",
         f"1. Primera pantalla: sticker de música ({musica_elegida or 'la opción elegida para el post'}).",
         f"2. Menciones: {m}.",
-        f"3. Encuesta o pregunta: «{pregunta}».",
+        f"3. Última pantalla, sticker de encuesta: «{pregunta}»{opciones}.",
         "4. Última pantalla (tercio inferior libre): sticker de enlace a la publicación, o "
         "«Añadir publicación a tu historia» desde el avión de papel del post.",
         "Alternativa rápida: compartir el post a la historia (avión de papel → Añadir a tu historia) "
