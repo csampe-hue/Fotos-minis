@@ -1,0 +1,279 @@
+"""Pantalla «Publicar en Instagram» de la interfaz (ver ``instagram.py``)."""
+
+from __future__ import annotations
+
+import platform
+import shutil
+import subprocess
+import tempfile
+import time
+import webbrowser
+from datetime import date
+from pathlib import Path
+from typing import Callable
+
+import gradio as gr
+
+from . import instagram as ig
+
+URL_INSTAGRAM = "https://www.instagram.com/"
+EXTENSIONES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+
+# Copia en el portapapeles desde el navegador (la ventana propia puede no permitirlo:
+# por eso el servidor lo copia también con pbcopy en macOS).
+COPIAR_JS_VARIOS = """(texto, ...resto) => { try { navigator.clipboard.writeText(texto); } catch (e) {}
+    return [texto, ...resto]; }"""
+
+
+def _ruta(f) -> str:
+    return f if isinstance(f, str) else getattr(f, "name", None) or getattr(f, "path", "")
+
+
+def _fotos(ficheros) -> list[str]:
+    salida = []
+    for f in ficheros or []:
+        r = _ruta(f)
+        if r and Path(r).suffix.lower() in EXTENSIONES:
+            salida.append(r)
+    return salida
+
+
+def ultimas_procesadas(carpeta: Path, horas: float = 24, maximo: int = 10) -> list[str]:
+    """Fotos guardadas en la carpeta de resultados en las últimas ``horas``, de la más
+    antigua a la más reciente (el orden en que se procesaron)."""
+    limite = time.time() - horas * 3600
+    fotos = [p for p in Path(carpeta).glob("*")
+             if p.is_file() and p.suffix.lower() in EXTENSIONES and p.stat().st_mtime >= limite]
+    fotos.sort(key=lambda p: p.stat().st_mtime)
+    return [str(p) for p in fotos[-maximo:]]
+
+
+def copiar_portapapeles(texto: str) -> bool:
+    try:
+        if platform.system() == "Darwin":
+            subprocess.run(["pbcopy"], input=texto.encode("utf-8"), check=True, timeout=5)
+            return True
+        if platform.system() == "Windows":
+            subprocess.run(["clip"], input=texto.encode("utf-16le"), check=True, timeout=5)
+            return True
+        for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"]):
+            if shutil.which(cmd[0]):
+                subprocess.run(cmd, input=texto.encode("utf-8"), check=True, timeout=5)
+                return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+def _datos(miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas,
+           pinturas, en_curso, notas, menciones=()) -> ig.Datos:
+    return ig.Datos(miniatura=miniatura or "", fabricante=fabricante or "",
+                    menciones=ig.normalizar_menciones(list(menciones)), epoca=epoca or "ww2",
+                    juego=juego or "otro", juego_otro=juego_otro or "", ejercito=ejercito or "",
+                    tecnicas=tecnicas or "", pinturas=pinturas or "", en_curso=bool(en_curso),
+                    notas=notas or "", fecha=date.today())
+
+
+def _info_hook(texto: str) -> str:
+    hook = (texto or "").strip().split("\n", 1)[0]
+    n = len(hook)
+    marca = "✅" if n <= ig.LIMITE_HOOK else "⚠️"
+    return f"{marca} Hook: {n}/{ig.LIMITE_HOOK} caracteres (lo que se ve antes de «más»)."
+
+
+def menciones_elegidas(marcadas, nuevas) -> list[str]:
+    return ig.normalizar_menciones(list(marcadas or []) + ig.normalizar_menciones(nuevas))
+
+
+def hashtags_elegidos(auto, preferentes, a_mano) -> list[str]:
+    return ig.juntar_hashtags(auto, preferentes, ig.normalizar_hashtags(a_mano), limite=ig.MAX_INSTAGRAM)
+
+
+def componer(texto, marcadas, nuevas, auto, preferentes, a_mano):
+    """Caption final y recuento de hashtags (Instagram admite como mucho 30)."""
+    todos = ig.juntar_hashtags(auto, preferentes, ig.normalizar_hashtags(a_mano), limite=1000)
+    usados = todos[:ig.MAX_INSTAGRAM]
+    caption = ig.unir_caption(texto or "", menciones_elegidas(marcadas, nuevas), usados)
+    info = f"{len(usados)}/{ig.MAX_INSTAGRAM} hashtags"
+    if len(todos) > ig.MAX_INSTAGRAM:
+        info += f" · ⚠️ sobran {len(todos) - ig.MAX_INSTAGRAM}: se quitan los últimos"
+    return caption, info
+
+
+def construir(carpeta_fotos: Callable[[], Path]):
+    """Crea los componentes de la pantalla en el ``gr.Blocks`` actual y conecta sus eventos."""
+    gr.Markdown("Prepara la publicación y la historia para **@sampepainting**: texto en inglés, "
+                "hashtags, menciones, música y pantallas de historia. Tú subes las fotos en "
+                "Instagram; la app te deja el texto copiado y todo guardado en una carpeta.")
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=1, min_width=360):
+            fotos = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
+                            label="Fotos (en el orden del carrusel; arrástralas para ordenarlas)",
+                            allow_reordering=True, height=190)
+            b_ultimas = gr.Button("Traer las últimas procesadas (24 h)", size="sm")
+            miniatura = gr.Textbox(label="Miniatura", placeholder="p. ej. Late Roman cavalry, Gaesatae warband…")
+            fabricante = gr.Textbox(label="Fabricante o escultor", placeholder="p. ej. Footsore")
+            with gr.Row():
+                epoca = gr.Dropdown([(v["nombre"], k) for k, v in ig.EPOCAS.items()], value="ww2",
+                                    label="Época o facción")
+                juego = gr.Dropdown([(v["nombre"], k) for k, v in ig.JUEGOS.items()], value="boltaction",
+                                    label="Reglamento")
+            juego_otro = gr.Textbox(label="Nombre del reglamento", visible=False)
+            ejercito = gr.Textbox(label="Ejército / banda / facción")
+            tecnicas = gr.Textbox(label="Técnicas a destacar", lines=2)
+            with gr.Row():
+                pinturas = gr.Textbox(label="Marca de pintura (opcional)", placeholder="p. ej. Vallejo")
+                en_curso = gr.Checkbox(label="Trabajo en curso (WIP)", value=False)
+            notas = gr.Textbox(label="Notas para el texto (opcional)", lines=2,
+                               placeholder="Un dato, una anécdota de partida…")
+            usar_claude = gr.Checkbox(label="Redactar el texto con Claude (mira las fotos)", value=True,
+                                      info="Necesita la clave de la API de Anthropic; si no, usa una plantilla.")
+            b_preparar = gr.Button("Preparar publicación", variant="primary")
+        with gr.Column(scale=2, min_width=420):
+            aviso = gr.Markdown()
+            formato = gr.Markdown()
+            texto = gr.Textbox(label="Texto (hook, contexto, técnica y pregunta; puedes editarlo)", lines=8,
+                               interactive=True)
+            info_hook = gr.Markdown()
+            with gr.Accordion("Menciones", open=True):
+                menciones_chk = gr.CheckboxGroup(label="Cuentas guardadas (marca las que quieras mencionar)",
+                                                 choices=[], value=[])
+                menciones_nuevas = gr.Textbox(label="Añadir cuentas a mano", placeholder="@cuenta @otra",
+                                              info="Sólo cuentas comprobadas. Se recuerdan para la próxima vez "
+                                                   "(y se marcan solas con el mismo fabricante).")
+            with gr.Accordion("Hashtags", open=True):
+                tags_auto = gr.CheckboxGroup(label=f"Automáticos (máximo {ig.MAX_AUTOMATICOS}; los 5 primeros "
+                                                   "son el bloque principal)", choices=[], value=[])
+                tags_pref = gr.CheckboxGroup(label="Preferentes: los más usados y los últimos añadidos a mano",
+                                             choices=[], value=[])
+                tags_mano = gr.Textbox(label="Añadir hashtags a mano", placeholder="#unoespecifico #otro")
+                info_tags = gr.Markdown()
+            caption = gr.Textbox(label="Publicación completa (lo que se copia)", lines=12,
+                                 buttons=["copy"], interactive=False)
+            alt = gr.Textbox(label="Texto alternativo (Accesibilidad)", lines=2, buttons=["copy"])
+            with gr.Row():
+                b_instagram = gr.Button("Copiar texto y abrir Instagram", variant="primary")
+                b_guardar = gr.Button("Guardar todo en la carpeta")
+            guardado = gr.Markdown()
+            with gr.Accordion("Música (sólo desde la app del móvil)", open=True):
+                musica = gr.Markdown()
+            with gr.Accordion("Historia", open=True):
+                with gr.Row():
+                    titulos = gr.Textbox(label="Títulos de las pantallas (uno por línea)", lines=4)
+                    subtitulo = gr.Textbox(label="Subtítulo de la portada", lines=1)
+                b_historias = gr.Button("Rehacer pantallas", size="sm")
+                galeria = gr.Gallery(label="Pantallas 1080×1920", columns=5, height=420,
+                                     object_fit="contain", preview=False)
+                instrucciones = gr.Markdown()
+    pregunta = gr.State("")
+    registrado = gr.State("")
+
+    campos = [miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas, pinturas, en_curso, notas]
+    seleccion = [texto, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
+
+    def cargar_listas(marcadas=None, auto=None):
+        conocidas = ig.menciones_conocidas()
+        marcadas = [m for m in (marcadas or []) if m in conocidas]
+        return (gr.update(choices=conocidas, value=marcadas),
+                gr.update(choices=ig.hashtags_preferentes(excluir=auto or []), value=[]))
+
+    def traer_ultimas():
+        rutas = ultimas_procesadas(carpeta_fotos())
+        if not rutas:
+            gr.Info("No hay fotos procesadas en las últimas 24 horas en la carpeta de guardado.")
+            return gr.skip()
+        return rutas
+
+    def marcar_del_fabricante(fab, marcadas):
+        recordadas = ig.menciones_recordadas(fab)
+        if not recordadas:
+            return gr.skip()
+        conocidas = ig.menciones_conocidas()
+        return gr.update(choices=conocidas, value=ig.normalizar_menciones(list(marcadas or []) + recordadas))
+
+    def hacer_pantallas(rutas, lista_titulos, sub, *valores):
+        d = _datos(*valores)
+        titulos_ = [t.strip().upper() for t in (lista_titulos or "").splitlines() if t.strip()]
+        pantallas = ig.historias(_fotos(rutas), titulos_, sub or "", d.nombre_juego)
+        tmp = Path(tempfile.mkdtemp(prefix="historia_"))
+        rutas_png = []
+        for i, p in enumerate(pantallas, 1):
+            r = tmp / f"historia_{i:02d}.png"
+            p.save(r)
+            rutas_png.append(str(r))
+        return rutas_png
+
+    def preparar(ficheros, claude, marcadas, nuevas, *valores, progress=gr.Progress()):
+        rutas = _fotos(ficheros)
+        if not rutas:
+            raise gr.Error("Añade al menos una foto.")
+        menc = menciones_elegidas(marcadas, nuevas)
+        d = _datos(*valores, menciones=menc)
+        progress(0.1, desc="Redactando el texto…" if claude else "Preparando…")
+        pub = ig.preparar(d, rutas, usar_claude=claude, anteriores=ig.captions_anteriores(carpeta_fotos()))
+        progress(0.7, desc="Creando las pantallas de la historia…")
+        sub = d.ejercito or d.nombre_juego or ""
+        titulos_txt = "\n".join(pub.titulos_historia)
+        pngs = hacer_pantallas(rutas, titulos_txt, sub, *valores)
+        aviso_txt = f"⚠️ {pub.aviso}" if pub.aviso else f"Texto redactado con {pub.origen}."
+        pref = ig.hashtags_preferentes(excluir=pub.hashtags)
+        cap, info = componer(pub.texto, marcadas, nuevas, pub.hashtags, [], "")
+        return (aviso_txt, f"**Formato:** {pub.formato}", pub.texto, _info_hook(pub.texto),
+                gr.update(choices=pub.hashtags, value=pub.hashtags), gr.update(choices=pref, value=[]),
+                cap, info, pub.alt_text, ig.texto_musica(pub.musica), titulos_txt, sub, pngs,
+                ig.instrucciones_historia(menc, pub.pregunta), pub.pregunta, "")
+
+    def registrar(cap, ya, fab, marcadas, nuevas, auto, pref, a_mano):
+        """Guarda en el historial menciones y hashtags usados (una vez por publicación)."""
+        if not cap or cap == ya:
+            return ya
+        menc = menciones_elegidas(marcadas, nuevas)
+        ig.registrar_uso(menc, hashtags_elegidos(auto, pref, a_mano), ig.normalizar_hashtags(a_mano))
+        ig.recordar_cuentas(fab, menc)
+        return cap
+
+    def abrir_instagram(cap, ya, fab, *sel):
+        if not (cap or "").strip():
+            raise gr.Error("Primero prepara la publicación.")
+        copiado = copiar_portapapeles(cap)
+        webbrowser.open(URL_INSTAGRAM)
+        gr.Info("Texto copiado. En Instagram: Crear → Publicación, sube las fotos en orden y pega el texto."
+                if copiado else "Instagram abierto. Copia el texto con el botón del cuadro de la publicación.")
+        return registrar(cap, ya, fab, *sel)
+
+    def guardar(ficheros, cap, txt, alt_txt, pngs, preg, ya, marcadas, nuevas, auto, pref, a_mano, *valores):
+        rutas = _fotos(ficheros)
+        if not rutas or not (cap or "").strip():
+            raise gr.Error("Primero prepara la publicación.")
+        d = _datos(*valores, menciones=menciones_elegidas(marcadas, nuevas))
+        pub = ig.Publicacion(hook=(txt or "").strip().split("\n", 1)[0], caption=cap, alt_text=alt_txt or "",
+                             hashtags=hashtags_elegidos(auto, pref, a_mano),
+                             musica=ig.musica(d.epoca), formato=ig.formato_publicacion(len(rutas)),
+                             titulos_historia=[], pregunta=preg or "", origen="editado", texto=txt or "")
+        from PIL import Image
+        pantallas = [Image.open(_ruta(p[0] if isinstance(p, (list, tuple)) else p)) for p in (pngs or [])]
+        carpeta = ig.exportar(carpeta_fotos(), d, pub, rutas, pantallas)
+        try:
+            mostrar = f"~/{carpeta.relative_to(Path.home())}"
+        except ValueError:
+            mostrar = str(carpeta)
+        ya = registrar(cap, ya, d.fabricante, marcadas, nuevas, auto, pref, a_mano)
+        return f"Guardado en `{mostrar}` (fotos numeradas, historia y publicacion.txt).", ya
+
+    juego.change(lambda j: gr.update(visible=j == "otro"), juego, juego_otro, queue=False)
+    fabricante.blur(marcar_del_fabricante, [fabricante, menciones_chk], menciones_chk, queue=False)
+    b_ultimas.click(traer_ultimas, None, fotos)
+    texto.input(_info_hook, texto, info_hook, queue=False, show_progress="hidden")
+    for c in seleccion:
+        evento = c.input if isinstance(c, gr.Textbox) else c.change
+        evento(componer, seleccion, [caption, info_tags], queue=False, show_progress="hidden")
+    b_preparar.click(preparar, [fotos, usar_claude, menciones_chk, menciones_nuevas, *campos],
+                     [aviso, formato, texto, info_hook, tags_auto, tags_pref, caption, info_tags, alt, musica,
+                      titulos, subtitulo, galeria, instrucciones, pregunta, guardado])
+    b_historias.click(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria)
+    datos_registro = [registrado, fabricante, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
+    b_instagram.click(abrir_instagram, [caption, *datos_registro], registrado, js=COPIAR_JS_VARIOS)
+    b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, menciones_chk,
+                              menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
+                    [guardado, registrado])
+    return cargar_listas, [menciones_chk, tags_pref], [menciones_chk, tags_auto]
