@@ -1,0 +1,10 @@
+{
+  "_comentario": "Cuentas de Instagram que se ofrecen en el desplegable «Menciones». Añade aquí las de la librería de cuentas (nombre, handle, tipo). Las marcadas con \"comprobar\": true salen con «(comprobar)» hasta que se usen en una publicación. Las que se escriben a mano en la app se guardan aparte, en el historial del usuario.",
+  "cuentas": [
+    {"nombre": "Warlord Games", "handle": "@warlordgames", "tipo": "fabricante / reglamento", "comprobar": true},
+    {"nombre": "Warhammer (Games Workshop)", "handle": "@warhammerofficial", "tipo": "fabricante / reglamento", "comprobar": true},
+    {"nombre": "Corvus Belli (Infinity)", "handle": "@corvusbelli", "tipo": "fabricante / reglamento", "comprobar": true},
+    {"nombre": "Vallejo", "handle": "@acrylicosvallejo", "tipo": "pinturas", "comprobar": true},
+    {"nombre": "The Army Painter", "handle": "@thearmypainter", "tipo": "pinturas", "comprobar": true}
+  ]
+}

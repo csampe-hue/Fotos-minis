@@ -307,10 +307,14 @@ def recordar_cuentas(clave: str, menciones: list[str]) -> None:
 
 def menciones_recordadas(fabricante: str) -> list[str]:
     clave = (fabricante or "").strip().lower()
+    if not clave:
+        return []
     for k, v in cuentas().items():
         if k.lower() == clave:
             return v
-    return []
+    # Si no se ha usado aún, la de la librería de la app con ese nombre.
+    return [c["handle"] for c in cuentas_base()
+            if c["nombre"].lower() == clave or c["nombre"].lower().startswith(clave + " ")]
 
 
 # --------------------------------------------------------------------------- #
@@ -397,7 +401,120 @@ def hashtags_preferentes(excluir: list[str] = (), comunes: int = 10, recientes: 
                 k += 1
 
     tomar(a_mano, recientes)
-    tomar(por_uso + HASHTAGS_COMUNES, comunes)
+    tomar(por_uso + leer_libreria()[1] + HASHTAGS_COMUNES, comunes)
+    return salida
+
+
+def catalogo_hashtags(excluir: list[str] = ()) -> list[str]:
+    """Todos los hashtags que se pueden añadir: los de la librería .md y los ya usados."""
+    fuera = {h.lower() for h in excluir}
+    usados = [e["texto"] for e in sorted(_historial()["hashtags"].values(), key=lambda e: -e["n"])]
+    return [h for h in normalizar_hashtags(leer_libreria()[1] + usados + HASHTAGS_COMUNES)
+            if h.lower() not in fuera]
+
+
+RUTA_CUENTAS_BASE = Path(__file__).resolve().parent.parent / "recursos" / "cuentas_instagram.json"
+
+_RE_MENCION = re.compile(r"(?<![\w.@/])@([A-Za-z0-9._]{1,30})(?![\w@])")
+_RE_HASHTAG = re.compile(r"(?<![\w&/])#(\w{2,100})", re.UNICODE)
+
+
+def ruta_libreria() -> Path | None:
+    from . import preferencias
+    texto = preferencias.libreria_instagram()
+    return Path(texto).expanduser() if texto else None
+
+
+def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
+    """Lee la librería de hashtags y cuentas (el .md que mantiene Carlos) cada vez que se
+    pide, para que los cambios en el fichero se vean sin tocar la app.
+
+    Devuelve (cuentas, hashtags): de cada línea con un @handle se toma como nombre el
+    texto que lo acompaña (p. ej. «- Warlord Games: @warlordgames» → «Warlord Games»)."""
+    ruta = ruta if ruta is not None else ruta_libreria()
+    if not ruta:
+        return [], []
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [], []
+    cuentas_, etiquetas, vistos = [], [], set()
+    for linea in texto.splitlines():
+        if linea.lstrip().startswith("#") and not _RE_HASHTAG.match(linea.lstrip()):
+            continue                     # encabezado markdown («## Cuentas»)
+        handles = _RE_MENCION.findall(linea)
+        if handles:
+            nombre = _RE_MENCION.sub("", linea)
+            nombre = _RE_HASHTAG.sub("", nombre)
+            nombre = re.sub(r"[*_`>|\[\]()]", " ", nombre)
+            nombre = re.sub(r"^\s*([-+]|\d+[.)])\s*", "", nombre)
+            nombre = re.sub(r"\s+", " ", nombre).strip(" :–—-,;/·")
+            if len(handles) > 1 or len(nombre) > 50:
+                nombre = ""
+            for h in handles:
+                if h.lower() not in vistos:
+                    vistos.add(h.lower())
+                    cuentas_.append({"nombre": nombre, "handle": f"@{h}", "comprobar": False})
+        etiquetas += [f"#{t}" for t in _RE_HASHTAG.findall(linea)]
+    return cuentas_, normalizar_hashtags(etiquetas)
+
+
+def cuentas_base(ruta: Path | None = None) -> list[dict]:
+    """Cuentas de la librería .md de Carlos (si está elegida) y las que vienen con la app
+    (recursos/cuentas_instagram.json). Las del .md mandan."""
+    salida, _ = leer_libreria()
+    try:
+        datos = json.loads(Path(ruta or RUTA_CUENTAS_BASE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return salida
+    for c in datos.get("cuentas", []) if isinstance(datos, dict) else []:
+        handle = normalizar_menciones([c.get("handle", "")])
+        if handle and handle[0].lower() not in {x["handle"].lower() for x in salida}:
+            salida.append({"nombre": str(c.get("nombre", "")).strip(), "handle": handle[0],
+                           "comprobar": bool(c.get("comprobar"))})
+    return salida
+
+
+def anadir_cuentas(menciones: list[str]) -> list[str]:
+    """Guarda en el historial las cuentas nuevas escritas a mano (sin contar un uso).
+    Devuelve las que eran nuevas."""
+    conocidas = {m.lower() for m in menciones_conocidas()} | {c["handle"].lower() for c in cuentas_base()}
+    nuevas = [m for m in normalizar_menciones(menciones) if m.lower() not in conocidas]
+    if not nuevas:
+        return []
+    datos = _historial()
+    for m in nuevas:
+        datos["menciones"].setdefault(m.lower(), {"texto": m, "n": 0, "ultimo": 0})
+    p = ruta_historial()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(p)
+    return nuevas
+
+
+def catalogo_menciones() -> list[tuple[str, str]]:
+    """Opciones del desplegable: (etiqueta, @handle). Primero las más usadas; después
+    las de la librería de la app y las guardadas por fabricante."""
+    uso = _historial()["menciones"]
+    nombres: dict[str, str] = {}
+    comprobar: set[str] = set()
+    for c in cuentas_base():
+        nombres.setdefault(c["handle"].lower(), c["nombre"])
+        if c["comprobar"] and uso.get(c["handle"].lower(), {}).get("n", 0) == 0:
+            comprobar.add(c["handle"].lower())
+    for fab, lista in cuentas().items():
+        for m in lista:
+            nombres.setdefault(m.lower(), fab)
+    handles = {c["handle"].lower(): c["handle"] for c in cuentas_base()}
+    handles.update({m.lower(): m for m in menciones_conocidas()})
+    orden = sorted(handles, key=lambda k: (-uso.get(k, {}).get("n", 0), (nombres.get(k) or k).lower()))
+    salida = []
+    for k in orden:
+        etiqueta = f"{nombres[k]} · {handles[k]}" if nombres.get(k) else handles[k]
+        if k in comprobar:
+            etiqueta += " (comprobar)"
+        salida.append((etiqueta, handles[k]))
     return salida
 
 

@@ -127,3 +127,38 @@ def test_historias_y_exportar(tmp_path):
     assert len(list(carpeta.glob("historia_*.png"))) == 3
     assert pub.caption in (carpeta / "publicacion.txt").read_text(encoding="utf-8")
     assert pub.hook in ig.captions_anteriores(tmp_path / "salida")
+
+
+def test_desplegable_de_menciones_con_libreria_y_nuevas(tmp_path, monkeypatch):
+    base = tmp_path / "cuentas.json"
+    base.write_text(json.dumps({"cuentas": [
+        {"nombre": "Warlord Games", "handle": "warlordgames", "comprobar": True},
+        {"nombre": "Victrix", "handle": "@victrixltd"}]}), encoding="utf-8")
+    monkeypatch.setattr(ig, "RUTA_CUENTAS_BASE", base)
+    opciones = dict((v, k) for k, v in ig.catalogo_menciones())
+    assert opciones["@warlordgames"] == "Warlord Games · @warlordgames (comprobar)"
+    assert opciones["@victrixltd"] == "Victrix · @victrixltd"
+    assert ig.menciones_recordadas("victrix") == ["@victrixltd"]     # de la librería
+    assert ig.anadir_cuentas(["@victrixltd", "footsoreminiatures"]) == ["@footsoreminiatures"]
+    assert "@footsoreminiatures" in dict((v, k) for k, v in ig.catalogo_menciones())
+    ig.registrar_uso(["@warlordgames"], [], [])
+    primero = ig.catalogo_menciones()[0]
+    assert primero == ("Warlord Games · @warlordgames", "@warlordgames")   # usada: arriba y sin aviso
+
+
+def test_libreria_md_se_lee_en_cada_consulta(tmp_path, monkeypatch):
+    md = tmp_path / "librerias-hashtags-y-cuentas.md"
+    md.write_text("# Librería\n\n## Fabricantes\n- Warlord Games: @warlordgames\n"
+                  "- **Victrix** — @victrixltd\n\n## SAGA\n#sagawargames #dalriada #vikings\n",
+                  encoding="utf-8")
+    monkeypatch.setenv("FOTOS_MINIS_LIBRERIA_IG", str(md))
+    cuentas_, etiquetas = ig.leer_libreria()
+    assert [(c["nombre"], c["handle"]) for c in cuentas_] == [("Warlord Games", "@warlordgames"),
+                                                              ("Victrix", "@victrixltd")]
+    assert etiquetas == ["#sagawargames", "#dalriada", "#vikings"]
+    assert ("Victrix · @victrixltd", "@victrixltd") in ig.catalogo_menciones()
+    assert "#dalriada" in ig.catalogo_hashtags()
+    # Al actualizar el .md, la app lo ve sin reiniciar.
+    md.write_text(md.read_text(encoding="utf-8") + "- Footsore: @footsoreminiatures #footsore\n", encoding="utf-8")
+    assert "@footsoreminiatures" in [v for _, v in ig.catalogo_menciones()]
+    assert "#footsore" in ig.catalogo_hashtags()

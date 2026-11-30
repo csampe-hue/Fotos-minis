@@ -257,11 +257,18 @@ que la skill «sampepainting-post»:
   pregunta). Lo redacta Claude mirando las fotos si hay credenciales de la API de Anthropic
   (`ANTHROPIC_API_KEY` o `ant auth login`); si no, una plantilla. Siempre se puede editar.
   Para no repetirse, Claude ve los hooks y preguntas de las últimas publicaciones guardadas.
-- **Menciones**: casillas con las cuentas guardadas (se marcan solas las del mismo
-  fabricante) y un campo para añadir otras; las nuevas se recuerdan. No se inventan handles.
+- **Menciones**: desplegable con las cuentas de la librería y las ya usadas (se marcan solas
+  las del fabricante). Una cuenta nueva se escribe en el mismo desplegable y queda guardada
+  para la próxima vez. No se inventan handles: las que trae la app
+  (`recursos/cuentas_instagram.json`) salen con «(comprobar)» hasta que se usan.
 - **Hashtags**: como mucho 15 automáticos (los 5 primeros son el bloque principal), más
-  casillas de **preferentes** (los más usados y los últimos añadidos a mano) y un campo para
-  añadir otros específicos. Se avisa si se pasa del límite de 30 de Instagram.
+  casillas de **preferentes** (los más usados y los últimos añadidos a mano) y un desplegable
+  con todos los de la librería, donde también se escriben otros. Se avisa si se pasa del
+  límite de 30 de Instagram.
+- **Librería (.md)**: en «Librería de hashtags y cuentas» se elige el fichero .md que mantienes
+  con la skill. La app lo lee de nuevo al entrar en la pantalla, al preparar y con «Recargar
+  listas»: si actualizas el .md, los desplegables cambian sin tocar la app. De cada línea con
+  un @handle toma el texto que lo acompaña como nombre («- Victrix: @victrixltd»).
 - **Música**: 3 propuestas según la época (sólo se puede añadir desde la app del móvil).
 - **Texto alternativo** y **historia**: 3–5 pantallas 1080×1920 (portada + una por foto,
   última con el tercio inferior libre para la encuesta) con las instrucciones de stickers.
