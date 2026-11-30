@@ -127,3 +127,79 @@ def test_historias_y_exportar(tmp_path):
     assert len(list(carpeta.glob("historia_*.png"))) == 3
     assert pub.caption in (carpeta / "publicacion.txt").read_text(encoding="utf-8")
     assert pub.hook in ig.captions_anteriores(tmp_path / "salida")
+
+
+def test_desplegable_de_menciones_con_libreria_y_nuevas(tmp_path, monkeypatch):
+    base = tmp_path / "lib.md"
+    base.write_text("- Warlord Games: @warlordgames (comprobar)\n- Victrix: @victrixltd\n", encoding="utf-8")
+    monkeypatch.setenv("FOTOS_MINIS_LIBRERIA_IG", str(base))
+    opciones = dict((v, k) for k, v in ig.catalogo_menciones())
+    assert opciones["@warlordgames"] == "Warlord Games · @warlordgames (comprobar)"
+    assert opciones["@victrixltd"] == "Victrix · @victrixltd"
+    assert ig.menciones_recordadas("victrix") == ["@victrixltd"]     # de la librería
+    assert ig.anadir_cuentas(["@victrixltd", "footsoreminiatures"]) == ["@footsoreminiatures"]
+    assert "@footsoreminiatures" in dict((v, k) for k, v in ig.catalogo_menciones())
+    ig.registrar_uso(["@warlordgames"], [], [])
+    primero = ig.catalogo_menciones()[0]
+    assert primero == ("Warlord Games · @warlordgames", "@warlordgames")   # usada: arriba y sin aviso
+
+
+def test_libreria_md_se_lee_en_cada_consulta(tmp_path, monkeypatch):
+    md = tmp_path / "librerias-hashtags-y-cuentas.md"
+    md.write_text("# Librería\n\n## Fabricantes\n- Warlord Games: @warlordgames\n"
+                  "- **Victrix** — @victrixltd\n\n## SAGA\n#sagawargames #dalriada #vikings\n",
+                  encoding="utf-8")
+    monkeypatch.setenv("FOTOS_MINIS_LIBRERIA_IG", str(md))
+    cuentas_, etiquetas = ig.leer_libreria()
+    assert [(c["nombre"], c["handle"]) for c in cuentas_] == [("Warlord Games", "@warlordgames"),
+                                                              ("Victrix", "@victrixltd")]
+    assert etiquetas == ["#sagawargames", "#dalriada", "#vikings"]
+    assert ("Victrix · @victrixltd", "@victrixltd") in ig.catalogo_menciones()
+    assert "#dalriada" in ig.catalogo_hashtags()
+    # Al actualizar el .md, la app lo ve sin reiniciar.
+    md.write_text(md.read_text(encoding="utf-8") + "- Footsore: @footsoreminiatures #footsore\n", encoding="utf-8")
+    assert "@footsoreminiatures" in [v for _, v in ig.catalogo_menciones()]
+    assert "#footsore" in ig.catalogo_hashtags()
+
+
+def test_libreria_y_guia_por_defecto(monkeypatch):
+    monkeypatch.delenv("FOTOS_MINIS_LIBRERIA_IG", raising=False)
+    assert ig.ruta_libreria() == ig.LIBRERIA_POR_DEFECTO
+    cuentas_, etiquetas = ig.leer_libreria()
+    por_handle = {c["handle"]: c for c in cuentas_}
+    assert len(cuentas_) > 150 and "@sampepainting" not in por_handle
+    assert por_handle["@warlordgames"]["nombre"] == "Warlord Games"
+    assert por_handle["@vallejominiatures"]["comprobar"]
+    assert "#sampepainting" in etiquetas and "#sagagame" not in etiquetas    # retirado
+    assert ig.menciones_recordadas("Victrix") == ["@victrixlimited"]
+    assert ig.leer_guia()
+
+
+def test_formatos_de_la_libreria(tmp_path):
+    md = tmp_path / "lib.md"
+    md.write_text(
+        "# Librería — @sampepainting\n"
+        "Fuente: lista de seguidos de @alguien (prosa, no cuenta).\n"
+        "### 2.1 Fabricantes\n"
+        "| Cuenta | Nombre | Notas |\n|---|---|---|\n"
+        "| @warlordgames | Warlord Games | Bolt Action |\n"
+        "| **Patrón** | @otra_en_prosa publica 18 hashtags |\n"
+        "### 2.4 Escenografía y terreno\n"
+        "@sarissaprecision (MDF) · @make_it_epic (peanas épicas)\n"
+        "### 2.5 Pinturas\n"
+        "@vallejominiatures (comprobar que es la oficial) · @scale75\n"
+        "### 2.9 Pintores\n"
+        "- **Histórico:** @wargame_torino (28mm WWII) · @sagas_of_history\n"
+        "### Retirados\n- #sagagame → #sagawargames\n",
+        encoding="utf-8")
+    cuentas_, etiquetas = ig.leer_libreria(md)
+    assert [(c["handle"], c["nombre"], c["comprobar"]) for c in cuentas_] == [
+        ("@warlordgames", "Warlord Games", False),
+        ("@sarissaprecision", "Escenografía y terreno", False),
+        ("@make_it_epic", "Escenografía y terreno", False),
+        ("@vallejominiatures", "Pinturas", True),
+        ("@scale75", "Pinturas", False),
+        ("@wargame_torino", "Histórico", False),
+        ("@sagas_of_history", "Histórico", False),
+    ]
+    assert etiquetas == []

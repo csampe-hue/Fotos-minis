@@ -72,6 +72,15 @@ EPOCAS: dict[str, dict] = {
             ("Coral", "gregorian chant", "el comienzo del coro, ~15 s"),
         ],
     },
+    "japon": {
+        "nombre": "Japón feudal", "scifi": False,
+        "hashtags": ["#feudaljapan", "#samurai"],
+        "musica": [
+            ("Taiko", "taiko drums", "la entrada de tambores, ~15 s"),
+            ("Shakuhachi", "shakuhachi flute", "la melodía de flauta, ~15 s"),
+            ("Orquestal japonés", "japanese epic orchestral", "el crescendo, ~15 s"),
+        ],
+    },
     "renacimiento": {
         "nombre": "Tercios / s. XVI–XVII", "scifi": False,
         "hashtags": ["#pikeandshotte", "#tercios"],
@@ -110,7 +119,7 @@ EPOCAS: dict[str, dict] = {
     },
     "moderno": {
         "nombre": "Moderno / Vietnam", "scifi": False,
-        "hashtags": ["#moderwargaming", "#vietnamwar"],
+        "hashtags": ["#modernwargaming", "#vietnamwar"],
         "musica": [
             ("Rock de finales de los 60", "60s rock guitar", "el riff de guitarra, ~15 s"),
             ("Tensión cinematográfica", "tension cinematic", "la subida de tensión, ~15 s"),
@@ -141,6 +150,8 @@ EPOCAS: dict[str, dict] = {
 # se inventan: se escriben en el formulario y la app los recuerda (cuentas.json).
 JUEGOS: dict[str, dict] = {
     "boltaction": {"nombre": "Bolt Action", "hashtag": "#boltaction"},
+    "chainofcommand": {"nombre": "Chain of Command", "hashtag": "#chainofcommand"},
+    "testofhonour": {"nombre": "Test of Honour", "hashtag": "#testofhonour"},
     "saga": {"nombre": "SAGA", "hashtag": "#sagawargames"},
     "hailcaesar": {"nombre": "Hail Caesar", "hashtag": "#hailcaesar"},
     "pikeandshotte": {"nombre": "Pike & Shotte", "hashtag": "#pikeandshotte"},
@@ -307,10 +318,14 @@ def recordar_cuentas(clave: str, menciones: list[str]) -> None:
 
 def menciones_recordadas(fabricante: str) -> list[str]:
     clave = (fabricante or "").strip().lower()
+    if not clave:
+        return []
     for k, v in cuentas().items():
         if k.lower() == clave:
             return v
-    return []
+    # Si no se ha usado aún, la de la librería de la app con ese nombre.
+    return [c["handle"] for c in cuentas_base()
+            if c["nombre"].lower() == clave or c["nombre"].lower().startswith(clave + " ")]
 
 
 # --------------------------------------------------------------------------- #
@@ -397,7 +412,163 @@ def hashtags_preferentes(excluir: list[str] = (), comunes: int = 10, recientes: 
                 k += 1
 
     tomar(a_mano, recientes)
-    tomar(por_uso + HASHTAGS_COMUNES, comunes)
+    tomar(por_uso + leer_libreria()[1] + HASHTAGS_COMUNES, comunes)
+    return salida
+
+
+def catalogo_hashtags(excluir: list[str] = ()) -> list[str]:
+    """Todos los hashtags que se pueden añadir: los de la librería .md y los ya usados."""
+    fuera = {h.lower() for h in excluir}
+    usados = [e["texto"] for e in sorted(_historial()["hashtags"].values(), key=lambda e: -e["n"])]
+    return [h for h in normalizar_hashtags(leer_libreria()[1] + usados + HASHTAGS_COMUNES)
+            if h.lower() not in fuera]
+
+
+RECURSOS_IG = Path(__file__).resolve().parent.parent / "recursos" / "instagram"
+LIBRERIA_POR_DEFECTO = RECURSOS_IG / "librerias-hashtags-y-cuentas.md"
+GUIA_POR_DEFECTO = RECURSOS_IG / "guia-publicaciones-sampepainting.md"
+
+_RE_MENCION = re.compile(r"(?<![\w.@/])@([A-Za-z0-9._]{1,30})(?![\w@])")
+_RE_HASHTAG = re.compile(r"(?<![\w&/])#(\w{2,100})", re.UNICODE)
+
+
+def ruta_libreria() -> Path | None:
+    """La librería elegida en la app o, si no hay ninguna, la que viene con el programa
+    (recursos/instagram/librerias-hashtags-y-cuentas.md)."""
+    from . import preferencias
+    texto = preferencias.libreria_instagram()
+    if texto:
+        return Path(texto).expanduser()
+    return LIBRERIA_POR_DEFECTO if LIBRERIA_POR_DEFECTO.is_file() else None
+
+
+def leer_guia(ruta: Path | None = None) -> str:
+    """Guía de voz y criterios (recursos/instagram/guia-publicaciones-sampepainting.md, o
+    la que esté junto a la librería elegida). Se lee en cada publicación."""
+    candidatas = [ruta] if ruta else []
+    lib = ruta_libreria()
+    if lib:
+        candidatas.append(lib.with_name(GUIA_POR_DEFECTO.name))
+    candidatas.append(GUIA_POR_DEFECTO)
+    for c in candidatas:
+        try:
+            return Path(c).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError, TypeError):
+            continue
+    return ""
+
+
+def _limpiar_md(texto: str) -> str:
+    texto = re.sub(r"[*_`>\[\]]", " ", texto)
+    texto = re.sub(r"^\s*([-+]|\d+[.)])\s+", "", texto)
+    return re.sub(r"\s+", " ", texto).strip(" :–—-,;/·|")
+
+
+def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
+    """Lee la librería de hashtags y cuentas (el .md que mantiene Carlos) cada vez que se
+    pide, para que los cambios en el fichero se vean sin tocar la app.
+
+    Entiende los formatos de la librería:
+    - tablas «| @cuenta | Nombre | Notas |» (el nombre es la celda siguiente a la cuenta);
+    - listas separadas por «·» («@a · @b (nota)»), con la categoría del apartado como nombre;
+    - líneas «- Nombre: @cuenta».
+    Una cuenta con «comprobar» en su línea o celda sale marcada. Los hashtags se toman de
+    cualquier línea, salvo del apartado de retirados."""
+    ruta = ruta if ruta is not None else ruta_libreria()
+    if not ruta:
+        return [], []
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [], []
+    cuentas_, etiquetas, vistos = [], [], set()
+    apartado, retirados = "", False
+
+    def anadir(handle: str, nombre: str, comprobar: bool):
+        if handle.lower() != CUENTA.lstrip("@").lower() and handle.lower() not in vistos:
+            vistos.add(handle.lower())
+            cuentas_.append({"nombre": nombre[:60], "handle": f"@{handle}", "comprobar": comprobar})
+
+    for linea in texto.splitlines():
+        bruta = linea.strip()
+        titulo = re.match(r"^#{1,6}\s+(.*)$", bruta)
+        if titulo:                           # encabezado markdown («### 2.1 Fabricantes»)
+            apartado = re.sub(r"^[\d.]+\s*", "", titulo.group(1)).split("—")[0].strip()
+            retirados = "retirad" in apartado.lower()
+            continue
+        if retirados:
+            continue
+        if bruta.startswith("|"):
+            celdas = [c.strip() for c in bruta.strip("|").split("|")]
+            for k, celda in enumerate(celdas):
+                m = re.fullmatch(r"\**@([A-Za-z0-9._]{1,30})\**", celda)
+                if m:
+                    nombre = _limpiar_md(celdas[k + 1]) if k + 1 < len(celdas) else ""
+                    anadir(m.group(1), nombre, "comprobar" in bruta.lower())
+        elif _RE_MENCION.search(bruta) and (bruta[:1] in "-*+@" or " · " in bruta):
+            partes = [p for p in re.split(r"\s+·\s+", bruta)]
+            varias = len(partes) > 1
+            sub = re.match(r"^[-+]\s*\*\*([^*]+)\*\*", bruta)       # «- **Histórico:** …»
+            categoria = _limpiar_md(sub.group(1)) if sub else apartado
+            for parte in partes:
+                for h in _RE_MENCION.findall(parte):
+                    if varias or len(_RE_MENCION.findall(parte)) > 1:
+                        nombre = categoria
+                    else:
+                        nombre = _limpiar_md(_RE_HASHTAG.sub("", _RE_MENCION.sub("", re.sub(
+                            r"\([^)]*\)", "", parte))))
+                        if not nombre or len(nombre) > 50:
+                            nombre = categoria
+                    anadir(h, nombre, "comprobar" in parte.lower())
+        if not bruta.startswith("|"):        # en las tablas sólo hay ejemplos de otras cuentas
+            etiquetas += [f"#{t.lower()}" for t in _RE_HASHTAG.findall(bruta)]
+    return cuentas_, normalizar_hashtags(etiquetas)
+
+def cuentas_base() -> list[dict]:
+    """Cuentas de la librería .md (la elegida o la que viene con la app)."""
+    return leer_libreria()[0]
+
+
+def anadir_cuentas(menciones: list[str]) -> list[str]:
+    """Guarda en el historial las cuentas nuevas escritas a mano (sin contar un uso).
+    Devuelve las que eran nuevas."""
+    conocidas = {m.lower() for m in menciones_conocidas()} | {c["handle"].lower() for c in cuentas_base()}
+    nuevas = [m for m in normalizar_menciones(menciones) if m.lower() not in conocidas]
+    if not nuevas:
+        return []
+    datos = _historial()
+    for m in nuevas:
+        datos["menciones"].setdefault(m.lower(), {"texto": m, "n": 0, "ultimo": 0})
+    p = ruta_historial()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(p)
+    return nuevas
+
+
+def catalogo_menciones() -> list[tuple[str, str]]:
+    """Opciones del desplegable: (etiqueta, @handle). Primero las más usadas; después
+    las de la librería de la app y las guardadas por fabricante."""
+    uso = _historial()["menciones"]
+    nombres: dict[str, str] = {}
+    comprobar: set[str] = set()
+    for c in cuentas_base():
+        nombres.setdefault(c["handle"].lower(), c["nombre"])
+        if c["comprobar"] and uso.get(c["handle"].lower(), {}).get("n", 0) == 0:
+            comprobar.add(c["handle"].lower())
+    for fab, lista in cuentas().items():
+        for m in lista:
+            nombres.setdefault(m.lower(), fab)
+    handles = {c["handle"].lower(): c["handle"] for c in cuentas_base()}
+    handles.update({m.lower(): m for m in menciones_conocidas()})
+    orden = sorted(handles, key=lambda k: (-uso.get(k, {}).get("n", 0), (nombres.get(k) or k).lower()))
+    salida = []
+    for k in orden:
+        etiqueta = f"{nombres[k]} · {handles[k]}" if nombres.get(k) else handles[k]
+        if k in comprobar:
+            etiqueta += " (comprobar)"
+        salida.append((etiqueta, handles[k]))
     return salida
 
 
@@ -575,7 +746,8 @@ def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=Non
     respuesta = cliente.messages.create(
         model=MODELO_CLAUDE,
         max_tokens=16000,
-        system=GUIA,
+        system=GUIA + (("\n\nCarlos's own guide (in Spanish). Where it differs from the rules "
+                        "above, follow it:\n\n" + guia) if (guia := leer_guia()) else ""),
         output_config={"effort": "medium",
                        "format": {"type": "json_schema", "schema": ESQUEMA}},
         messages=[{"role": "user", "content": contenido}],

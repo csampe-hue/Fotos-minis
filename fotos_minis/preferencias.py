@@ -47,6 +47,22 @@ def fijar_apariencia(valor: str) -> None:
     _escribir("apariencia", valor)
 
 
+def libreria_instagram() -> str:
+    """Ruta del .md con la librería de hashtags y cuentas (vacía si no se ha elegido)."""
+    return os.environ.get("FOTOS_MINIS_LIBRERIA_IG") or str(_leer().get("libreria_instagram", ""))
+
+
+def fijar_libreria_instagram(texto: str) -> str:
+    texto = (texto or "").strip().strip('"').strip("'")
+    if texto:
+        ruta = Path(texto).expanduser()
+        if not ruta.is_file():
+            raise ValueError(f"No encuentro el fichero {ruta}.")
+        texto = str(ruta.resolve())
+    _escribir("libreria_instagram", texto)
+    return texto
+
+
 # --------------------------------------------------------------------------- #
 # Carpeta de guardado
 # --------------------------------------------------------------------------- #

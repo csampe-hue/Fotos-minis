@@ -100,6 +100,39 @@ def componer(texto, marcadas, nuevas, auto, preferentes, a_mano):
     return caption, info
 
 
+def _libreria_actual() -> str:
+    from . import preferencias
+    return preferencias.libreria_instagram()
+
+
+def _info_libreria() -> str:
+    ruta = ig.ruta_libreria()
+    if not ruta:
+        return "Sin librería: se usan las cuentas y hashtags que has ido añadiendo."
+    if not ruta.is_file():
+        return f"⚠️ No encuentro `{ruta}`."
+    cuentas_, etiquetas = ig.leer_libreria(ruta)
+    origen = " (la de la app)" if ruta == ig.LIBRERIA_POR_DEFECTO else ""
+    return f"Leídas {len(cuentas_)} cuentas y {len(etiquetas)} hashtags de `{ruta.name}`{origen}."
+
+
+def elegir_md() -> str | None:
+    """Selector de ficheros del sistema (la app corre en el propio ordenador)."""
+    try:
+        if platform.system() == "Darwin":
+            r = subprocess.run(["osascript", "-e", "activate", "-e",
+                                'POSIX path of (choose file with prompt "Librería de hashtags y cuentas (.md)")'],
+                               capture_output=True, text=True, timeout=300)
+        elif shutil.which("zenity"):
+            r = subprocess.run(["zenity", "--file-selection", "--file-filter=*.md"],
+                               capture_output=True, text=True, timeout=300)
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None
+
+
 def construir(carpeta_fotos: Callable[[], Path]):
     """Crea los componentes de la pantalla en el ``gr.Blocks`` actual y conecta sus eventos."""
     gr.Markdown("Prepara la publicación y la historia para **@sampepainting**: texto en inglés, "
@@ -129,6 +162,18 @@ def construir(carpeta_fotos: Callable[[], Path]):
             usar_claude = gr.Checkbox(label="Redactar el texto con Claude (mira las fotos)", value=True,
                                       info="Necesita la clave de la API de Anthropic; si no, usa una plantilla.")
             b_preparar = gr.Button("Preparar publicación", variant="primary")
+            with gr.Accordion("Librería de hashtags y cuentas (.md)", open=False):
+                gr.Markdown("Por defecto se usa la que viene con la app (`recursos/instagram/`). Puedes "
+                            "elegir otro .md; déjalo vacío para volver a la de la app. Se vuelve a leer cada "
+                            "vez que preparas una publicación o pulsas «Recargar listas», así que sus cambios "
+                            "aparecen sin reinstalar nada. Si junto a ella hay una "
+                            "`guia-publicaciones-sampepainting.md`, Claude la sigue al redactar.")
+                with gr.Row(equal_height=True):
+                    libreria = gr.Textbox(label="Fichero", value=_libreria_actual, scale=5, max_lines=1,
+                                          placeholder="Escribe o pega la ruta, o pulsa Elegir…")
+                    b_libreria = gr.Button("Elegir…", scale=0, min_width=90, size="sm")
+                b_recargar = gr.Button("Recargar listas", size="sm")
+                info_libreria = gr.Markdown(_info_libreria)
         with gr.Column(scale=2, min_width=420):
             aviso = gr.Markdown()
             formato = gr.Markdown()
@@ -136,17 +181,20 @@ def construir(carpeta_fotos: Callable[[], Path]):
                                interactive=True)
             info_hook = gr.Markdown()
             with gr.Accordion("Menciones", open=True):
-                menciones_chk = gr.CheckboxGroup(label="Cuentas guardadas (marca las que quieras mencionar)",
-                                                 choices=[], value=[])
-                menciones_nuevas = gr.Textbox(label="Añadir cuentas a mano", placeholder="@cuenta @otra",
-                                              info="Sólo cuentas comprobadas. Se recuerdan para la próxima vez "
-                                                   "(y se marcan solas con el mismo fabricante).")
+                menciones_chk = gr.Dropdown(label="Cuentas a mencionar", choices=ig.catalogo_menciones(), value=[],
+                                            multiselect=True, allow_custom_value=True,
+                                            info="Elige de la lista o escribe una nueva (@cuenta) y pulsa Intro: "
+                                                 "se guarda para la próxima vez. Sólo cuentas comprobadas; se "
+                                                 "marcan solas las del fabricante.")
+                menciones_nuevas = gr.State("")
             with gr.Accordion("Hashtags", open=True):
                 tags_auto = gr.CheckboxGroup(label=f"Automáticos (máximo {ig.MAX_AUTOMATICOS}; los 5 primeros "
                                                    "son el bloque principal)", choices=[], value=[])
                 tags_pref = gr.CheckboxGroup(label="Preferentes: los más usados y los últimos añadidos a mano",
                                              choices=[], value=[])
-                tags_mano = gr.Textbox(label="Añadir hashtags a mano", placeholder="#unoespecifico #otro")
+                tags_mano = gr.Dropdown(label="Añadir más hashtags (de la librería o escribiendo uno nuevo + Intro)",
+                                        choices=ig.catalogo_hashtags(), value=[], multiselect=True,
+                                        allow_custom_value=True)
                 info_tags = gr.Markdown()
             caption = gr.Textbox(label="Publicación completa (lo que se copia)", lines=12,
                                  buttons=["copy"], interactive=False)
@@ -171,11 +219,24 @@ def construir(carpeta_fotos: Callable[[], Path]):
     campos = [miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas, pinturas, en_curso, notas]
     seleccion = [texto, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
 
-    def cargar_listas(marcadas=None, auto=None):
-        conocidas = ig.menciones_conocidas()
-        marcadas = [m for m in (marcadas or []) if m in conocidas]
-        return (gr.update(choices=conocidas, value=marcadas),
-                gr.update(choices=ig.hashtags_preferentes(excluir=auto or []), value=[]))
+    def cargar_listas(marcadas=None, auto=None, a_mano=None):
+        return (gr.update(choices=ig.catalogo_menciones(), value=ig.normalizar_menciones(marcadas or [])),
+                gr.update(choices=ig.hashtags_preferentes(excluir=auto or []), value=[]),
+                gr.update(choices=ig.catalogo_hashtags(excluir=auto or []),
+                          value=ig.normalizar_hashtags(a_mano or [])),
+                _info_libreria())
+
+    def cambiar_libreria(texto):
+        from . import preferencias
+        try:
+            preferencias.fijar_libreria_instagram(texto)
+        except ValueError as e:
+            gr.Warning(str(e))
+        return _libreria_actual()
+
+    def escoger_libreria():
+        elegida = elegir_md()
+        return cambiar_libreria(elegida) if elegida else gr.skip()
 
     def traer_ultimas():
         rutas = ultimas_procesadas(carpeta_fotos())
@@ -188,8 +249,18 @@ def construir(carpeta_fotos: Callable[[], Path]):
         recordadas = ig.menciones_recordadas(fab)
         if not recordadas:
             return gr.skip()
-        conocidas = ig.menciones_conocidas()
-        return gr.update(choices=conocidas, value=ig.normalizar_menciones(list(marcadas or []) + recordadas))
+        return gr.update(choices=ig.catalogo_menciones(),
+                         value=ig.normalizar_menciones(list(marcadas or []) + recordadas))
+
+    def guardar_nuevas(marcadas):
+        """Las cuentas escritas a mano se guardan al momento para reutilizarlas."""
+        limpias = ig.normalizar_menciones(marcadas or [])
+        nuevas = ig.anadir_cuentas(limpias)
+        if not nuevas and limpias == list(marcadas or []):
+            return gr.skip()
+        if nuevas:
+            gr.Info(f"Guardada para la próxima vez: {' '.join(nuevas)}")
+        return gr.update(choices=ig.catalogo_menciones(), value=limpias)
 
     def hacer_pantallas(rutas, lista_titulos, sub, *valores):
         d = _datos(*valores)
@@ -217,11 +288,13 @@ def construir(carpeta_fotos: Callable[[], Path]):
         pngs = hacer_pantallas(rutas, titulos_txt, sub, *valores)
         aviso_txt = f"⚠️ {pub.aviso}" if pub.aviso else f"Texto redactado con {pub.origen}."
         pref = ig.hashtags_preferentes(excluir=pub.hashtags)
-        cap, info = componer(pub.texto, marcadas, nuevas, pub.hashtags, [], "")
+        cap, info = componer(pub.texto, marcadas, nuevas, pub.hashtags, [], [])
         return (aviso_txt, f"**Formato:** {pub.formato}", pub.texto, _info_hook(pub.texto),
                 gr.update(choices=pub.hashtags, value=pub.hashtags), gr.update(choices=pref, value=[]),
+                gr.update(choices=ig.catalogo_hashtags(excluir=pub.hashtags + pref), value=[]),
                 cap, info, pub.alt_text, ig.texto_musica(pub.musica), titulos_txt, sub, pngs,
-                ig.instrucciones_historia(menc, pub.pregunta), pub.pregunta, "")
+                ig.instrucciones_historia(menc, pub.pregunta), pub.pregunta, "",
+                gr.update(choices=ig.catalogo_menciones(), value=menc))
 
     def registrar(cap, ya, fab, marcadas, nuevas, auto, pref, a_mano):
         """Guarda en el historial menciones y hashtags usados (una vez por publicación)."""
@@ -264,16 +337,24 @@ def construir(carpeta_fotos: Callable[[], Path]):
     fabricante.blur(marcar_del_fabricante, [fabricante, menciones_chk], menciones_chk, queue=False)
     b_ultimas.click(traer_ultimas, None, fotos)
     texto.input(_info_hook, texto, info_hook, queue=False, show_progress="hidden")
+    menciones_chk.change(guardar_nuevas, menciones_chk, menciones_chk, queue=False)
     for c in seleccion:
+        if isinstance(c, gr.State):
+            continue
         evento = c.input if isinstance(c, gr.Textbox) else c.change
         evento(componer, seleccion, [caption, info_tags], queue=False, show_progress="hidden")
     b_preparar.click(preparar, [fotos, usar_claude, menciones_chk, menciones_nuevas, *campos],
-                     [aviso, formato, texto, info_hook, tags_auto, tags_pref, caption, info_tags, alt, musica,
-                      titulos, subtitulo, galeria, instrucciones, pregunta, guardado])
+                     [aviso, formato, texto, info_hook, tags_auto, tags_pref, tags_mano, caption, info_tags, alt, musica,
+                      titulos, subtitulo, galeria, instrucciones, pregunta, guardado, menciones_chk])
     b_historias.click(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria)
     datos_registro = [registrado, fabricante, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
     b_instagram.click(abrir_instagram, [caption, *datos_registro], registrado, js=COPIAR_JS_VARIOS)
     b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, menciones_chk,
                               menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
                     [guardado, registrado])
-    return cargar_listas, [menciones_chk, tags_pref], [menciones_chk, tags_auto]
+    listas = [menciones_chk, tags_pref, tags_mano, info_libreria]
+    libreria.submit(cambiar_libreria, libreria, libreria).then(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
+    libreria.blur(cambiar_libreria, libreria, libreria).then(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
+    b_libreria.click(escoger_libreria, None, libreria).then(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
+    b_recargar.click(cargar_listas, [menciones_chk, tags_auto, tags_mano], listas)
+    return cargar_listas, listas, [menciones_chk, tags_auto, tags_mano]
