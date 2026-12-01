@@ -227,7 +227,7 @@ estar borrosa y la peana nítida, o la figura de delante nítida y la de detrás
 uniforme (o la super-resolución, que trata toda la imagen igual) no lo resuelve: exagera lo
 que ya era nítido y deja borroso lo que más lo está.
 
-**Corregir desenfoque por distancia** (pestaña «Recorte», de 0 a 1) mide en cada borde de la
+**Corregir desenfoque por distancia** (control fijo bajo «Volver a procesar», de 0 a 1) mide en cada borde de la
 figura cuánto está desenfocado y lo extiende a toda ella, de modo que cada zona se enfoca en
 la medida de su propio desenfoque (deconvolución variable, con límite para no crear halos).
 Sólo cambia la figura (el fondo se sustituye igualmente) y afecta a la foto de grupo, al

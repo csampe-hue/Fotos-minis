@@ -619,6 +619,11 @@ with gr.Blocks(title="Fotos Minis", fill_width=True) as demo:
                         entrada = gr.Image(label="Foto original (suelta otra encima para cambiarla)", type="filepath", height=210, elem_id="entrada",
                                            sources=["upload", "clipboard"])
                         boton = gr.Button("Volver a procesar", variant="primary", size="sm")
+                        # A la vista, fuera de las pestañas: dentro de «Recorte» no se encontraba.
+                        nitidez = gr.Slider(0, 1, 0.0, step=0.05, label="🔍 Corregir desenfoque por distancia",
+                                            elem_id="nitidez",
+                                            info="Mide cuánto está desenfocada cada zona de la figura (profundidad "
+                                                 "de campo) y la enfoca en esa medida. 0 = figura intacta")
                         with gr.Tabs():
                             with gr.Tab("Perfiles", id="perfiles"):
                                 perfil = gr.Dropdown([FABRICA, *perfiles.listar()], value=FABRICA,
@@ -639,9 +644,6 @@ with gr.Blocks(title="Fotos Minis", fill_width=True) as demo:
                                 huecos = gr.Slider(0, 5000, 0, step=50, label="Rellenar huecos de la máscara (px)",
                                                    info="Si aparecen agujeros en zonas oscuras de la figura")
                                 descontaminar = gr.Checkbox(True, label="Limpiar el color del fondo antiguo en el contorno")
-                                nitidez = gr.Slider(0, 1, 0.0, step=0.05, label="Corregir desenfoque por distancia",
-                                                    info="Mide cuánto está desenfocada cada zona de la figura (profundidad "
-                                                         "de campo) y la enfoca en esa medida. 0 = figura intacta")
                             with gr.Tab("Luz", id="luz"):
                                 halo = gr.Slider(0, 1, 0.10, step=0.01, label="Foco suave detrás de la figura")
                                 vineteado = gr.Slider(0, 1, 0.35, step=0.01, label="Viñeteado")
