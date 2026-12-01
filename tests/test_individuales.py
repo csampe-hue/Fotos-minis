@@ -139,6 +139,11 @@ def test_app_amplia_la_madre_de_una_sola_figura(tmp_path, monkeypatch):
                          progress=lambda *a, **k: None)
     assert llamadas == [2]
     assert "foto madre" in r[3]
+    antes, despues = r[0]
+    assert antes.size == despues.size
+    # El «antes» es el mismo resultado sin super-resolución (no la foto original).
+    assert np.abs(np.asarray(antes, float) - np.asarray(despues, float)).mean() < 20
+    assert "sin y con super-resolución" in r[3]
     sin = Image.fromarray(componer(img, alfa, perfiles.a_opciones(v)[0]))
     assert Image.open(tmp_path / "fotos" / "solo_estudio.png").width == 2 * sin.width
 

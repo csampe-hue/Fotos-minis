@@ -148,6 +148,7 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
     # sólo hay una figura y se han marcado las individuales). Las individuales se
     # sacan de ``out`` sin ampliar (ellas se amplían por su cuenta).
     grupo = out
+    texto_sr = ""
     madre_ampliada = superres_en_madre(op, alfa, arr)
     if madre_ampliada:
         progress(0.95, desc="Super-resolución de la foto de grupo…")
@@ -155,7 +156,14 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
         if aviso_sr:
             gr.Warning(aviso_sr)
         if grupo.shape != out.shape:
-            antes = np.asarray(Image.fromarray(antes).resize(grupo.shape[1::-1], Image.BICUBIC))
+            # El comparador enseña lo que aporta la IA: el mismo resultado sin
+            # super-resolución (ampliado de forma normal, bicúbica) frente a con ella.
+            # Comparado con la foto original sólo se vería el cambio de fondo.
+            antes = np.asarray(Image.fromarray(out).resize(grupo.shape[1::-1], Image.BICUBIC))
+            texto_sr = (f"Super-resolución ×{grupo.shape[0] / out.shape[0]:.2g} aplicada a la foto madre "
+                        f"({out.shape[1]}×{out.shape[0]} → {grupo.shape[1]}×{grupo.shape[0]} px). "
+                        "En «Antes / después» se compara sin y con super-resolución: amplía con la lupa "
+                        "para ver la diferencia.")
     base = Path(ruta).stem
     temporal = Path(tempfile.mkdtemp())
     destino = temporal / f"{base}_estudio.png"
@@ -232,6 +240,8 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
             aviso += (" y la super-resolución se aplica a la foto madre." if madre_ampliada and grupo is not out
                       else ".")
 
+    if texto_sr:
+        aviso += ("" if aviso.endswith(".") else ".") + " " + texto_sr
     mascara = Image.fromarray(np.round(alfa * 255).astype(np.uint8))
     _ultimas_firmas[sesion] = firma
     return ((Image.fromarray(antes), resultado), mascara, str(descarga), aviso, galeria,
@@ -691,7 +701,10 @@ with gr.Blocks(title="Fotos Minis", fill_width=True) as demo:
                     with gr.Column(scale=3, min_width=480):
                         with gr.Tabs(elem_id="visor-tabs"):
                             with gr.Tab("Antes / después", id="comparar"):
-                                comparador = gr.ImageSlider(show_label=False, type="pil", elem_id="comparador")
+                                # PNG (sin pérdida): con el WebP por defecto la compresión borra los
+                                # detalles finos y no se aprecia la super-resolución.
+                                comparador = gr.ImageSlider(show_label=False, type="pil", elem_id="comparador",
+                                                            format="png")
                             with gr.Tab("Máscara", id="mascara_tab"):
                                 mascara = gr.Image(show_label=False, type="pil", elem_id="mascara")
                             with gr.Tab("Carrusel", id="carrusel_tab"):
