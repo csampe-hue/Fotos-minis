@@ -471,11 +471,28 @@ CSS = """
 #galeria.fullscreen .preview, #galeria-ind.fullscreen .preview { height: 100% !important; }
 #galeria.fullscreen .media-button img, #galeria-ind.fullscreen .media-button img {
   width: 100% !important; height: 100% !important; object-fit: contain; }
-/* Zoom con la rueda (ver ZOOM_PANTALLA_COMPLETA). */
-.fullscreen .media-button, .fullscreen .image-frame { overflow: hidden !important; }
-.fullscreen img.fm-zoom { transform-origin: 0 0; will-change: transform; }
-.fullscreen img.fm-zoom.fm-ampliada { cursor: grab; }
-.fullscreen img.fm-zoom.fm-arrastrando { cursor: grabbing; }
+/* Zoom con la rueda y ventana completa en cualquier imagen (ver ZOOM_IMAGENES): la imagen
+   ampliada no se sale de su hueco. */
+.image-frame, .media-button, .grid-container .thumbnail-item { overflow: hidden !important; }
+img.fm-zoom { transform-origin: 0 0; will-change: transform; }
+img.fm-zoom.fm-ampliada { cursor: grab; }
+img.fm-zoom.fm-arrastrando { cursor: grabbing; }
+#fm-boton { display: none; position: fixed; z-index: 1000; padding: 3px 9px; font-size: 12px; line-height: 1.4;
+  border-radius: 7px; border: 1px solid rgba(255,255,255,.35); background: rgba(20,20,20,.72); color: #fff;
+  cursor: pointer; backdrop-filter: blur(3px); }
+#fm-boton:hover { background: rgba(20,20,20,.92); }
+#fm-visor { display: none; position: fixed; inset: 0; z-index: 1001; background: rgba(0,0,0,.94); }
+#fm-visor.fm-abierto { display: block; }
+#fm-visor .fm-marco { position: absolute; inset: 0; overflow: hidden; }
+#fm-visor .fm-marco img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }
+#fm-visor button { position: absolute; z-index: 2; border: 1px solid rgba(255,255,255,.3); color: #fff;
+  background: rgba(40,40,40,.7); border-radius: 50%; width: 44px; height: 44px; font-size: 18px; cursor: pointer; }
+#fm-visor button:hover { background: rgba(70,70,70,.9); }
+#fm-visor .fm-cerrar { top: 14px; right: 14px; }
+#fm-visor .fm-ant { left: 14px; top: calc(50% - 22px); }
+#fm-visor .fm-sig { right: 14px; top: calc(50% - 22px); }
+#fm-visor .fm-cuenta { position: absolute; bottom: 12px; left: 0; right: 0; text-align: center; color: #ddd;
+  font-size: 13px; pointer-events: none; }
 @media (max-width: 960px) {
   #cabecera { flex-wrap: wrap !important; }
   #titulo { flex: 1 1 100% !important; min-width: 100% !important; }
@@ -484,19 +501,42 @@ CSS = """
 }
 """
 
-# En pantalla completa, la rueda del ratón amplía la máscara y las fotos de las galerías
-# hacia el punto del cursor, y con la imagen ampliada se arrastra para moverla. Un clic sin
-# arrastrar sigue pasando a la siguiente foto de la galería. (El comparador antes/después
-# ya trae su propio zoom de Gradio.)
-ZOOM_PANTALLA_COMPLETA = """
+# Zoom y ventana completa en todas las vistas previas (procesado de fondo e Instagram):
+# - La rueda del ratón amplía cualquier imagen (máscara, carrusel, individuales, foto
+#   original, miniaturas del carrusel de Instagram, pantallas de la historia, fotos en
+#   pantalla completa…) hacia el punto del cursor y, ampliada, se arrastra para moverla.
+#   Con la imagen sin ampliar, la rueda hacia abajo y el desplazamiento horizontal siguen
+#   moviendo la página o la fila de miniaturas. Un clic sin arrastrar hace lo de siempre
+#   (abrir la foto, elegirla en el carrusel…).
+# - Al pasar el ratón por una imagen aparece «⛶ Ventana completa»: la abre sobre toda la
+#   ventana, también con zoom; con varias (galerías) se pasa de una a otra con ◀ ▶ o las
+#   flechas del teclado, y se cierra con Esc, ✕ o un clic fuera de la foto. (El comparador
+#   antes/después ya trae su propio zoom y su botón de pantalla completa de Gradio.)
+ZOOM_IMAGENES = """
 <script>
 (() => {
   if (window.__fmZoom) return;
   window.__fmZoom = true;
-  const SEL = '.block.fullscreen .media-button img, .block.fullscreen .image-frame img';
+  // Imágenes que se amplían con la rueda (no las tiras pequeñas bajo la foto abierta).
+  const SEL = '.image-frame img, .media-button img, .grid-container .thumbnail-item img, #fm-visor img';
+  // Imágenes con botón «Ventana completa».
+  const SEL_VENTANA = '.image-frame img, .media-button img, .grid-container .thumbnail-item img';
   const MAX = 15, UMBRAL = 4;
   const estado = new WeakMap();
   const de = (img) => estado.get(img) || {s: 1, x: 0, y: 0};
+  // La imagen bajo el cursor, aunque haya algo transparente encima (la zona invisible
+  // para soltar otra foto sobre la original).
+  function bajo(ev, sel) {
+    const t = ev.target;
+    if (t && t.closest && t.closest('#fm-boton')) return null;
+    const directa = t && t.closest && t.closest(sel);
+    if (directa) return directa;
+    for (const el of document.elementsFromPoint(ev.clientX, ev.clientY)) {
+      if (el.id === 'fm-visor') break;
+      if (el.matches && el.matches(sel)) return el;
+    }
+    return null;
+  }
   function aplicar(img, e) {
     // Sin salirse: la imagen ampliada siempre cubre el hueco que ocupaba.
     const w = img.offsetWidth, h = img.offsetHeight;
@@ -509,26 +549,33 @@ ZOOM_PANTALLA_COMPLETA = """
     img.style.transform = e.s > 1 ? `translate(${e.x}px, ${e.y}px) scale(${e.s})` : '';
   }
   function reiniciar(img) { estado.delete(img); img.style.transform = ''; img.classList.remove('fm-ampliada'); }
-  function reiniciarTodas() { document.querySelectorAll('img.fm-zoom').forEach(reiniciar); }
   // Posición del cursor respecto a la esquina de la imagen sin transformar.
   function local(img, ev) {
     const r = img.getBoundingClientRect(), e = de(img);
     return [ev.clientX - (r.left - e.x), ev.clientY - (r.top - e.y)];
   }
   document.addEventListener('wheel', (ev) => {
-    const img = ev.target.closest && ev.target.closest(SEL);
+    // Con la ventana completa abierta, la página de detrás no se mueve.
+    if (visor.classList.contains('fm-abierto')) ev.preventDefault();
+    const img = bajo(ev, SEL);
     if (!img) return;
+    const e = de(img);
+    // Sin ampliar, el desplazamiento horizontal (fila de miniaturas) y la rueda hacia abajo
+    // (bajar por la página) siguen funcionando como siempre.
+    if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) || ev.shiftKey) return;
+    if (e.s <= 1 && ev.deltaY > 0) return;
     ev.preventDefault();
-    const e = de(img), [px, py] = local(img, ev);
+    const [px, py] = local(img, ev);
     const s = Math.min(MAX, Math.max(1, e.s * Math.exp(-ev.deltaY * 0.0015)));
     e.x = px - (px - e.x) * s / e.s;
     e.y = py - (py - e.y) * s / e.s;
     e.s = s;
     aplicar(img, e);
+    colocarBoton(null);
   }, {passive: false, capture: true});
   let arrastre = null, anularClic = false;
   document.addEventListener('pointerdown', (ev) => {
-    const img = ev.button === 0 && ev.target.closest && ev.target.closest(SEL);
+    const img = ev.button === 0 && bajo(ev, SEL);
     anularClic = false;
     if (!img || de(img).s <= 1) return;
     const e = de(img);
@@ -551,13 +598,96 @@ ZOOM_PANTALLA_COMPLETA = """
     arrastre.img.classList.remove('fm-arrastrando');
     arrastre = null;
   }, true);
-  // Tras arrastrar, el clic que genera el navegador no debe pasar a la foto siguiente.
+  // Tras arrastrar, el clic que genera el navegador no debe abrir ni elegir otra foto
+  // (ni abrir el selector de ficheros sobre la foto original).
   document.addEventListener('click', (ev) => {
     if (anularClic) { anularClic = false; ev.stopPropagation(); ev.preventDefault(); }
   }, true);
   document.addEventListener('dragstart', (ev) => {
     if (ev.target.closest && ev.target.closest(SEL)) ev.preventDefault();
   }, true);
+
+  // ---------- Ventana completa ----------
+  const boton = document.createElement('button');
+  boton.id = 'fm-boton'; boton.type = 'button'; boton.textContent = '⛶ Ventana completa';
+  boton.title = 'Ver en ventana completa (con zoom)';
+  let imgBoton = null;
+  function colocarBoton(img) {
+    imgBoton = img;
+    if (!img || visor.classList.contains('fm-abierto') || img.closest('.block.fullscreen')) {
+      boton.style.display = 'none'; return;
+    }
+    // Esquina inferior izquierda del hueco visible de la imagen (arriba están los iconos de Gradio).
+    const caja = (img.closest('.thumbnail-item, .image-frame, .media-button') || img).getBoundingClientRect();
+    const r = img.getBoundingClientRect();
+    const izq = Math.max(caja.left, r.left), abajo = Math.min(caja.bottom, r.bottom);
+    if (caja.width < 70 || caja.height < 40) { boton.style.display = 'none'; return; }
+    boton.style.display = 'block';
+    boton.style.left = (izq + 6) + 'px';
+    boton.style.top = (abajo - boton.offsetHeight - 6) + 'px';
+  }
+  let pendiente = null;
+  document.addEventListener('pointermove', (ev) => {
+    if (arrastre) return;
+    if (ev.target === boton) return;
+    if (pendiente) return;
+    pendiente = requestAnimationFrame(() => {
+      pendiente = null;
+      colocarBoton(bajo(ev, SEL_VENTANA));
+    });
+  }, true);
+  document.addEventListener('scroll', () => colocarBoton(null), true);
+
+  const visor = document.createElement('div');
+  visor.id = 'fm-visor';
+  visor.innerHTML = '<div class="fm-marco"><img alt=""></div>'
+    + '<button type="button" class="fm-cerrar" title="Cerrar (Esc)">✕</button>'
+    + '<button type="button" class="fm-ant" title="Anterior (←)">◀</button>'
+    + '<button type="button" class="fm-sig" title="Siguiente (→)">▶</button>'
+    + '<div class="fm-cuenta"></div>';
+  const imgVisor = visor.querySelector('img');
+  let lista = [], pos = 0;
+  function mostrar(i) {
+    pos = (i + lista.length) % lista.length;
+    reiniciar(imgVisor);
+    imgVisor.src = lista[pos];
+    const varias = lista.length > 1;
+    visor.querySelector('.fm-ant').style.display = varias ? '' : 'none';
+    visor.querySelector('.fm-sig').style.display = varias ? '' : 'none';
+    visor.querySelector('.fm-cuenta').textContent = varias ? `${pos + 1} / ${lista.length}` : '';
+  }
+  function abrir(img) {
+    // En una galería, todas sus fotos (en orden); si no, sólo ésa.
+    const bloque = img.closest('.block');
+    const grupo = img.closest('.grid-container, .preview') && bloque
+      ? [...bloque.querySelectorAll('.grid-container .thumbnail-item img')] : [];
+    lista = grupo.length ? grupo.map((x) => x.currentSrc || x.src) : [img.currentSrc || img.src];
+    const i = lista.indexOf(img.currentSrc || img.src);
+    visor.classList.add('fm-abierto');
+    colocarBoton(null);
+    mostrar(i < 0 ? 0 : i);
+  }
+  function cerrar() { visor.classList.remove('fm-abierto'); reiniciar(imgVisor); imgVisor.removeAttribute('src'); }
+  boton.addEventListener('click', (ev) => {
+    ev.stopPropagation(); ev.preventDefault();
+    if (imgBoton) abrir(imgBoton);
+  });
+  visor.addEventListener('click', (ev) => {
+    if (ev.target.closest('.fm-ant')) mostrar(pos - 1);
+    else if (ev.target.closest('.fm-sig')) mostrar(pos + 1);
+    else if (ev.target.closest('.fm-cerrar') || ev.target === visor || ev.target.classList.contains('fm-marco')) cerrar();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (!visor.classList.contains('fm-abierto')) return;
+    if (ev.key === 'Escape') cerrar();
+    else if (ev.key === 'ArrowLeft' && lista.length > 1) mostrar(pos - 1);
+    else if (ev.key === 'ArrowRight' && lista.length > 1) mostrar(pos + 1);
+    else return;
+    ev.preventDefault(); ev.stopPropagation();
+  }, true);
+  const montar = () => { document.body.appendChild(visor); document.body.appendChild(boton); };
+  if (document.body) montar(); else document.addEventListener('DOMContentLoaded', montar);
+
   // Una foto nueva (otra de la galería) y entrar o salir de pantalla completa empiezan sin zoom.
   document.addEventListener('load', (ev) => {
     if (ev.target.tagName === 'IMG' && ev.target.classList.contains('fm-zoom')) reiniciar(ev.target);
@@ -789,4 +919,4 @@ if __name__ == "__main__":
     # Las texturas de suelo se generan en segundo plano para que el primer uso sea inmediato.
     from fotos_minis.suelo import precargar
     threading.Thread(target=precargar, daemon=True).start()
-    demo.queue(default_concurrency_limit=1).launch(css=CSS, head=ZOOM_PANTALLA_COMPLETA)
+    demo.queue(default_concurrency_limit=1).launch(css=CSS, head=ZOOM_IMAGENES)
