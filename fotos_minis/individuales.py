@@ -64,13 +64,20 @@ def estimar_peana(alfa: np.ndarray) -> tuple[float, float] | None:
         k = max(3, int(round(2 * sigma)))                      # el suavizado reparte el salto
         salto = np.abs(perfil[2 * k:] - perfil[:-2 * k])
         escalones, _ = find_peaks(salto, height=max(0.2 * rango, 6.0), distance=k + 1)
-        cortes = sorted({0, *muescas.tolist(), *(escalones + k).tolist(), len(t) - 1})
-        for i0, i1 in zip(cortes[:-1], cortes[1:]):
-            if i1 - i0 < 6:
+        # Cada corte es (posición, fin del trozo anterior, inicio del siguiente). En un
+        # escalón el perfil suavizado sube en rampa a lo largo de ±k: el ancho se mide
+        # entre los centros de los cortes, pero la profundidad del arco sin la rampa.
+        # Si no, un trozo de peana que empieza a media rampa (p. ej. tras un fusil que
+        # sobresale a la altura del pecho) parece un arco mucho más profundo y la peana
+        # se estima tan alta que ya no se reconoce como peana.
+        cortes = sorted({(0, 0, 0), *((int(m), int(m), int(m)) for m in muescas),
+                         *((int(e) + k, int(e), int(e) + 2 * k) for e in escalones),
+                         (len(t) - 1, len(t) - 1, len(t) - 1)})
+        for (c0, _, i0), (c1, i1, _) in zip(cortes[:-1], cortes[1:]):
+            if c1 - c0 < 6:
                 continue
-            seg = perfil[i0:i1 + 1]
-            profundidad = seg.max() - (seg[0] + seg[-1]) / 2
-            arcos.append((i1 - i0, max(profundidad, 1.0)))
+            profundidad = _profundidad_arco(perfil, c0, c1, i0, i1)
+            arcos.append((c1 - c0, max(profundidad, 1.0)))
     if not arcos:
         return None
     # Los trozos muy cortos (esquinas, un pico de peana asomando) no informan del ancho.
@@ -82,6 +89,29 @@ def estimar_peana(alfa: np.ndarray) -> tuple[float, float] | None:
     completos = [p for a, p in arcos if a >= 0.85 * ancho]
     vertical = float(np.median(completos)) if completos else ancho * 0.15
     return ancho, float(np.clip(vertical, 0.08 * ancho / 2, 0.8 * ancho / 2))
+
+
+def _profundidad_arco(perfil: np.ndarray, c0: int, c1: int, i0: int, i1: int) -> float:
+    """Semieje vertical de la elipse cuyo borde inferior es el arco ``perfil[c0:c1]``.
+
+    Se ajusta y = yc + b·sqrt(1 − u²), u = (x − xc)/a, con el centro y el semieje
+    horizontal del arco completo, usando sólo la parte central (|u| < 0,9) y fuera
+    de las rampas de los escalones (``i0``..``i1``). Medir la profundidad entre los
+    extremos del arco la subestima (los extremos ya están por debajo del centro de
+    la elipse) y depende de dónde caiga el corte en un escalón.
+    """
+    xc, a = (c0 + c1) / 2, (c1 - c0) / 2 + 1.0
+    x = np.arange(i0, i1 + 1, dtype=np.float32)
+    u = (x - xc) / a
+    dentro = np.abs(u) < 0.9
+    if dentro.sum() < 4:
+        seg = perfil[c0:c1 + 1]
+        return float(seg.max() - (seg[0] + seg[-1]) / 2)
+    s = np.sqrt(1 - u[dentro] ** 2)
+    y = perfil[i0:i1 + 1][dentro]
+    A = np.stack([np.ones_like(s), s], axis=1)
+    (_, b), *_ = np.linalg.lstsq(A, y, rcond=None)
+    return float(b)
 
 
 def localizar_peanas(alfa: np.ndarray) -> list[tuple[float, float, float, float]]:

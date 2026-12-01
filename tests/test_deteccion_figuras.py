@@ -136,3 +136,49 @@ def test_foto_individual_del_corredor_no_corta_la_cabeza(op):
     H, W = t.shape[:2]
     assert y0 > 0                                                     # con margen por arriba
     assert abs((y0 + y1) / 2 - H / 2) <= 0.06 * H                     # centrada en vertical
+
+
+
+# --- Fusil que sobresale a la altura del pecho -------------------------------------
+#
+# Dos figuras apuntando con fusil, cada una en su peana y separadas (foto IMG_5931).
+# El fusil de la derecha sobresale mucho a la izquierda de su peana: el borde
+# inferior de la silueta va por debajo del fusil y luego salta a la peana. El salto
+# se suaviza en rampa y el arco de la peana empezaba a media rampa, así que parecía
+# tres veces más profundo, la peana se estimaba casi redonda y no se reconocía: sólo
+# se detectaba una figura y no se generaban fotos individuales.
+
+def _silueta_fusileros():
+    import cv2
+    from pathlib import Path
+    ruta = Path(__file__).parent / "datos" / "silueta_dos_fusileros.png"
+    return cv2.imread(str(ruta), cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255
+
+
+def test_silueta_real_de_dos_fusileros():
+    alfa = _silueta_fusileros()
+    bases = sorted(localizar_peanas(alfa))
+    assert len(bases) == 2
+    assert bases[0][0] < 0.5 * alfa.shape[1] < bases[1][0]
+    # La peana de la derecha mide ~390 px de ancho y ~110 de alto en la foto de 1025 px.
+    for _, _, a, b in bases:
+        assert 0.15 < b / a < 0.45
+    assert len(mascaras_figuras(alfa)) == 2
+
+
+def test_fusileros_dan_dos_fotos_individuales():
+    alfa = _silueta_fusileros()
+    img = np.where(alfa[..., None] > 0.5, np.array(COLOR, np.uint8), np.uint8(40))
+    op = OpcionesEstudio(proporcion="1:1")
+    lista, tapadas = individuales(componer(img, alfa, op), alfa, op, img)
+    assert len(lista) == 2 and tapadas == 0
+
+
+def test_altura_de_peana_aislada():
+    """La profundidad del arco se ajusta a la elipse y no se mide entre los extremos
+    del arco (que ya están por debajo del centro y la subestiman ~20 %)."""
+    from fotos_minis.individuales import estimar_peana
+    _, alfa = _grupo([(320, 300)])
+    ancho, vertical = estimar_peana(alfa)
+    assert abs(ancho - 120) <= 4
+    assert abs(vertical - 16) <= 1.5
