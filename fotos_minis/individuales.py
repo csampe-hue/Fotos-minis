@@ -290,6 +290,20 @@ def figuras(alfa: np.ndarray) -> list[Figura]:
     return res
 
 
+def superres_en_madre(op: OpcionesEstudio, alfa: np.ndarray, imagen: np.ndarray | None = None) -> bool:
+    """¿Se amplía con super-resolución la foto de grupo («madre»)?
+
+    Sí si se ha pedido expresamente (``superres_grupo``) y también cuando se piden
+    fotos individuales y la foto tiene una sola figura: entonces no hay recortes que
+    ampliar y la foto madre hace de foto individual.
+    """
+    if op.superres not in (2, 4):
+        return False
+    if op.superres_grupo:
+        return True
+    return bool(op.individuales) and len(mascaras_figuras(alfa, imagen)) < 2
+
+
 def encuadre_centrado(caja: tuple[int, int, int, int], prop: float, margen: float) -> tuple[int, int, int, int]:
     """Ventana con proporción ``prop`` centrada exactamente en la caja, con margen
     (medido como en el encuadre normal). Puede salirse de la imagen."""

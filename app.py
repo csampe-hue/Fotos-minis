@@ -24,7 +24,8 @@ from fotos_minis import perfiles, preferencias, publicar_ui
 from fotos_minis.perfiles import CAMPOS_ESTUDIO, FABRICA
 from fotos_minis.carrusel import borrar_partes, dividir, nombre_parte, partes_de_imagen
 from fotos_minis.composicion import CARRUSEL_AUTO, partes_carrusel
-from fotos_minis.individuales import borrar_individuales, individuales as fotos_individuales, nombre_individual
+from fotos_minis.individuales import (borrar_individuales, individuales as fotos_individuales, nombre_individual,
+                                     superres_en_madre)
 from fotos_minis.composicion import caja_sujeto
 from fotos_minis.proceso import cargar, guardar, procesar
 from fotos_minis.superres import ampliar_grupo
@@ -143,10 +144,12 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
     ox, oy, W, H = calcular_lienzo(alfa, op, dentro_de_la_foto=suelo_m is not None)
     antes = np.zeros((H, W, 3), np.uint8)
     _pegar(antes, arr, ox, oy)
-    # Foto de grupo («madre»): super-resolución opcional. Las individuales se sacan de
-    # ``out`` sin ampliar (ellas se amplían por su cuenta).
+    # Foto de grupo («madre»): super-resolución opcional (pedida para ella, o porque
+    # sólo hay una figura y se han marcado las individuales). Las individuales se
+    # sacan de ``out`` sin ampliar (ellas se amplían por su cuenta).
     grupo = out
-    if op.superres in (2, 4) and op.superres_grupo:
+    madre_ampliada = superres_en_madre(op, alfa, arr)
+    if madre_ampliada:
         progress(0.95, desc="Super-resolución de la foto de grupo…")
         grupo, aviso_sr = ampliar_grupo(out, op.superres, partes_carrusel(alfa, op))
         if aviso_sr:
@@ -225,7 +228,9 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
                           "tras otras no se puede{} mostrar entera{} y se omite{}.").format(
                               *(("n", "s", "n") if tapadas > 1 else ("", "", "")))
         else:
-            aviso += ("" if aviso.endswith(".") else ".") + " Sólo se detecta una figura: no se generan fotos individuales."
+            aviso += ("" if aviso.endswith(".") else ".") + " Sólo se detecta una figura: no se generan fotos individuales"
+            aviso += (" y la super-resolución se aplica a la foto madre." if madre_ampliada and grupo is not out
+                      else ".")
 
     mascara = Image.fromarray(np.round(alfa * 255).astype(np.uint8))
     _ultimas_firmas[sesion] = firma
@@ -295,11 +300,12 @@ def borrar_perfil(nombre):
     return _opciones_perfil(FABRICA), _estado_perfiles(f"Borrado «{nombre}».")
 
 
-def _grupo_ampliado(r, op: OpcionesEstudio, nombre: str) -> Image.Image:
-    """La foto de grupo del lote, con super-resolución si se ha pedido para ella."""
-    if op.superres not in (2, 4) or not op.superres_grupo:
-        return r.estudio
+def _grupo_ampliado(r, op: OpcionesEstudio, nombre: str, imagen: np.ndarray | None = None) -> Image.Image:
+    """La foto de grupo del lote, con super-resolución si se ha pedido para ella (o si
+    tiene una sola figura y se han marcado las individuales)."""
     alfa = np.asarray(r.mascara, np.float32) / 255.0
+    if not superres_en_madre(op, alfa, imagen):
+        return r.estudio
     arr, aviso = ampliar_grupo(np.asarray(r.estudio), op.superres, partes_carrusel(alfa, op))
     if aviso:
         gr.Warning(f"{nombre}: {aviso}")
@@ -317,7 +323,8 @@ def procesar_lote(ficheros, modelo, huecos, *ajustes, progress=gr.Progress()):
     with zipfile.ZipFile(zip_path, "w") as z:
         for f in progress.tqdm(ficheros, desc="Procesando"):
             r = procesar(f, op, modelo=modelo, rellenar_huecos_px=int(huecos))
-            estudio = _grupo_ampliado(r, op, Path(f).name)
+            original = np.asarray(cargar(f))
+            estudio = _grupo_ampliado(r, op, Path(f).name, original)
             nombre = f"{Path(f).stem}_estudio.png"
             guardar(estudio, carpeta / nombre)
             z.write(carpeta / nombre, nombre)
@@ -330,7 +337,7 @@ def procesar_lote(ficheros, modelo, huecos, *ajustes, progress=gr.Progress()):
             if op.individuales:
                 alfa_f = np.asarray(r.mascara, np.float32) / 255.0
                 avisos_sr: list[str] = []
-                lista, _ = fotos_individuales(np.asarray(r.estudio), alfa_f, op, np.asarray(cargar(f)),
+                lista, _ = fotos_individuales(np.asarray(r.estudio), alfa_f, op, original,
                                               avisos=avisos_sr)
                 for msg in avisos_sr:
                     gr.Warning(f"{Path(f).name}: {msg}")
@@ -674,7 +681,8 @@ with gr.Blocks(title="Fotos Minis", fill_width=True) as demo:
                                                     label="Super-resolución (IA) de las fotos individuales",
                                                     info="Desactivada por defecto. Más nitidez en los recortes "
                                                          "pequeños, pero la IA reinterpreta los detalles finos. "
-                                                         "Tarda unos segundos por figura; máximo 4096 px")
+                                                         "Tarda unos segundos por figura; máximo 4096 px. Si la "
+                                                         "foto tiene una sola figura, se amplía la foto madre")
                                 superres_grupo = gr.Checkbox(False, label="Aplicar también a la foto de grupo y al carrusel",
                                                              info="Con ×2 o ×4. La foto «madre» suele ser grande: puede "
                                                                   "tardar bastante y nunca pasa de 4096 px")

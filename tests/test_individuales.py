@@ -105,6 +105,44 @@ def test_una_sola_figura_no_genera_individuales():
     assert individuales(componer(img, alfa, op), alfa, op, img) == ([], 0)
 
 
+def test_superres_en_madre_con_figura_unica():
+    from fotos_minis.individuales import superres_en_madre
+    img, una = _grupo([(320, 300)])
+    _, dos = _grupo([(180, 300), (460, 300)])
+    op = OpcionesEstudio(individuales=True, superres=2)
+    assert superres_en_madre(op, una, img)                       # la madre hace de individual
+    assert not superres_en_madre(op, dos, img)                   # con varias, sólo los recortes
+    assert not superres_en_madre(OpcionesEstudio(superres=2), una, img)            # sin individuales
+    assert not superres_en_madre(OpcionesEstudio(individuales=True), una, img)     # sin super-res
+    assert superres_en_madre(OpcionesEstudio(superres=4, superres_grupo=True), dos, img)
+
+
+def test_app_amplia_la_madre_de_una_sola_figura(tmp_path, monkeypatch):
+    pytest.importorskip("gradio")
+    monkeypatch.setenv("FOTOS_MINIS_SALIDA", str(tmp_path / "fotos"))
+    monkeypatch.setenv("FOTOS_MINIS_PERFILES", str(tmp_path / "perfiles.json"))
+    import app
+    from fotos_minis import perfiles
+    llamadas = []
+
+    def falso(img, factor, partes=0):
+        llamadas.append(factor)
+        return np.repeat(np.repeat(img, factor, 0), factor, 1), None
+    monkeypatch.setattr(app, "ampliar_grupo", falso)
+    app._ultimas_firmas.clear()
+    img, alfa = _grupo([(320, 300)])
+    ruta = tmp_path / "solo.png"
+    Image.fromarray(img).save(ruta)
+    app._cache_mascaras[app._clave(img, "combinado", 0)] = (alfa, img.astype(np.float32) / 255)
+    v = perfiles.valores_fabrica() | {"individuales": True, "superres": 2}
+    r = app.procesar_una(str(ruta), "combinado", 0, *[v[k] for k in perfiles.CAMPOS_ESTUDIO],
+                         progress=lambda *a, **k: None)
+    assert llamadas == [2]
+    assert "foto madre" in r[3]
+    sin = Image.fromarray(componer(img, alfa, perfiles.a_opciones(v)[0]))
+    assert Image.open(tmp_path / "fotos" / "solo_estudio.png").width == 2 * sin.width
+
+
 def test_app_guarda_grupo_e_individuales(tmp_path, monkeypatch):
     pytest.importorskip("gradio")
     monkeypatch.setenv("FOTOS_MINIS_SALIDA", str(tmp_path / "fotos"))

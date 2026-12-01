@@ -66,7 +66,8 @@ def main(argv=None) -> None:
                    help="si hay varias figuras, guarda además una foto recortada de cada una")
     p.add_argument("--superres", type=int, choices=[0, 2, 4],
                    help="super-resolución (IA) ×2 o ×4 de las fotos individuales "
-                        "(desactivada por defecto; 0 la desactiva aunque el perfil la active)")
+                        "(desactivada por defecto; 0 la desactiva aunque el perfil la active). Con "
+                        "--individuales y una sola figura, se amplía la foto de grupo")
     p.add_argument("--superres-grupo", action="store_true",
                    help="con --superres, amplía también la foto de grupo («madre») y su carrusel")
     p.add_argument("--nitidez", type=float, metavar="0-1",
@@ -122,12 +123,14 @@ def main(argv=None) -> None:
         print(f"[{i}/{len(ficheros)}] {f}", flush=True)
         r = procesar(f, op, modelo=modelo, rellenar_huecos_px=huecos)
         estudio = r.estudio
-        if op.superres in (2, 4) and op.superres_grupo:
-            import numpy as np
+        import numpy as np
+        from .individuales import superres_en_madre
+        from .proceso import cargar
+        alfa = np.asarray(r.mascara, np.float32) / 255.0
+        if op.superres in (2, 4) and superres_en_madre(op, alfa, np.asarray(cargar(f))):
             from PIL import Image
             from .composicion import partes_carrusel
             from .superres import ampliar_grupo
-            alfa = np.asarray(r.mascara, np.float32) / 255.0
             arr, aviso = ampliar_grupo(np.asarray(r.estudio), op.superres, partes_carrusel(alfa, op))
             if aviso:
                 print(f"    aviso: {aviso}", file=sys.stderr)
