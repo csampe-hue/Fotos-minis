@@ -200,7 +200,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
     with gr.Row(equal_height=False, elem_id="fila-carrusel"):
         with gr.Column(scale=1, min_width=300):
             subir = gr.File(file_count="multiple", file_types=["image", ".heic", ".heif"],
-                            label="Añadir fotos al carrusel (se suman a las que ya hay)", height=150)
+                            label="Añadir fotos al carrusel (se suman a las que ya hay)",
+                            height=188)   # + 2 px de borde = 190, la altura de la vista del carrusel: botones alineados
             b_ultimas = gr.Button("Añadir las últimas procesadas (24 h)", size="sm")
         with gr.Column(scale=3, min_width=420):
             vista = gr.Gallery(label="Carrusel (en orden de publicación; pulsa una foto para moverla o quitarla)",
