@@ -393,6 +393,10 @@ CSS = """
 #cabecera p { margin: 0; opacity: .75; }
 #boton-cerrar, #boton-inicio { align-self: center; }
 #fila-carrusel { align-items: stretch; }
+/* Un Markdown vacío (avisos, estados…) ocupa 0 px pero suma el hueco de la columna:
+   desplazaba hacia abajo la caja siguiente y desalineaba las columnas. Mientras no tenga
+   texto no se dibuja; en cuanto lo tiene, vuelve a aparecer. */
+.block.hide-container:has(> [data-testid="markdown-wrapper"] span.md:empty) { display: none !important; }
 /* Vista previa del carrusel: una fila de miniaturas con el alto de la caja (sin scroll
    vertical); si no caben a lo ancho, se desplaza en horizontal. */
 #vista-carrusel .grid-wrap { overflow-x: auto !important; overflow-y: hidden !important; }
