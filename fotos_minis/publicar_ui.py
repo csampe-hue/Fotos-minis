@@ -259,9 +259,9 @@ def construir(carpeta_fotos: Callable[[], Path]):
             with gr.Accordion("Registro de publicaciones", open=True):
                 gr.Markdown("Cuando la publiques, pega aquí el enlace del post y guárdala en el registro.")
                 with gr.Row():
-                    enlace_post = gr.Textbox(label="Enlace del post",
+                    enlace_post = gr.Textbox(label="Enlace del post", max_lines=1,
                                              placeholder="https://www.instagram.com/sampepainting/p/…")
-                    titulo_post = gr.Textbox(label="Título corto", placeholder="Onna Bugeisha")
+                    titulo_post = gr.Textbox(label="Título corto", max_lines=1, placeholder="Onna Bugeisha")
                 b_registro = gr.Button("Guardar en el registro", variant="primary", size="sm")
                 tabla_registro = gr.Markdown(ig.tabla_registro)
         with gr.Column(scale=2, min_width=420):
