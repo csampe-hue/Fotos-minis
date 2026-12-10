@@ -376,3 +376,29 @@ def test_buscar_claude_code(tmp_path, monkeypatch):
     assert ig.buscar_claude_code() == str(propio)
     with pytest.raises(ValueError):
         preferencias.fijar_claude_code(str(tmp_path / "no/existe"))
+
+
+def test_desplegable_de_fabricantes_libreria_y_usados():
+    ig.recordar_cuentas("Bob Sculpts", ["@bobsculpts"])
+    opciones = ig.fabricantes_conocidos()
+    nombres = [v for _, v in opciones]
+    assert "Warlord Games" in nombres and "Zenit Miniatures" in nombres     # librería: fabricantes
+    assert "@hokusa_3d_designs" in nombres                                 # diseñadores 3D sin nombre
+    assert "Bob Sculpts" in nombres                                        # usados antes
+    assert "Sarissa Precision" not in nombres and "@sarissaprecision" not in nombres   # escenografía no
+    assert ("Warlord Games · @warlordgames", "Warlord Games") in opciones
+
+
+def test_menciones_del_fabricante_conocido_y_nuevo():
+    assert ig.menciones_de_fabricante("Warlord Games") == (["@warlordgames"], False)
+    assert ig.menciones_de_fabricante("@hokusa_3d_designs") == (["@hokusa_3d_designs"], False)
+    assert ig.menciones_de_fabricante("Bob Sculpts @bob.sculpts") == (["@bob.sculpts"], True)
+    assert ig.menciones_de_fabricante("Ñandú Miniatures") == (["@nanduminiatures"], True)
+    assert ig.menciones_de_fabricante("") == ([], False)
+
+
+def test_mencion_repetida_se_queda_en_el_texto_y_no_al_final():
+    texto = "Miniature by @Hokusa_3d_designs.\n\nWhich one?"
+    cap = ig.unir_caption(texto, ["@hokusa_3d_designs", "@zenitminiatures", "@ZenitMiniatures"], ["#saga"])
+    assert cap == texto + "\n\n@zenitminiatures\n\n#saga"
+    assert ig.unir_caption("Thanks @zenitminiatures", ["@zenitminiatures"], []) == "Thanks @zenitminiatures"

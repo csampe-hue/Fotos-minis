@@ -218,7 +218,11 @@ def construir(carpeta_fotos: Callable[[], Path]):
     with gr.Row(equal_height=False):
         with gr.Column(scale=1, min_width=360):
             miniatura = gr.Textbox(label="Miniatura", placeholder="p. ej. Late Roman cavalry, Gaesatae warband…")
-            fabricante = gr.Textbox(label="Fabricante o escultor", placeholder="p. ej. Footsore")
+            fabricante = gr.Dropdown(label="Fabricante o escultor", choices=ig.fabricantes_conocidos(), value=None,
+                                     allow_custom_value=True, filterable=True,
+                                     info="Elige uno de la lista o escribe uno nuevo (puedes añadir su @cuenta) "
+                                          "y pulsa Intro: su cuenta se añade sola a las menciones.")
+            menciones_fab = gr.State([])     # menciones puestas por el fabricante elegido
             with gr.Row():
                 epoca = gr.Dropdown([(v["nombre"], k) for k, v in ig.EPOCAS.items()], value="ww2",
                                     label="Época o facción")
@@ -275,7 +279,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
                                             multiselect=True, allow_custom_value=True,
                                             info="Elige de la lista o escribe una nueva (@cuenta) y pulsa Intro: "
                                                  "se guarda para la próxima vez. Sólo cuentas comprobadas; se "
-                                                 "marcan solas las del fabricante.")
+                                                 "marcan solas las del fabricante. Las que ya salen en el texto "
+                                                 "no se repiten al final.")
                 menciones_nuevas = gr.State("")
             with gr.Accordion("Hashtags", open=True):
                 tags_auto = gr.CheckboxGroup(label=f"Automáticos (máximo {ig.MAX_AUTOMATICOS}; los 5 primeros "
@@ -325,10 +330,11 @@ def construir(carpeta_fotos: Callable[[], Path]):
             return gr.skip()
         return gr.update(choices=ig.catalogo_menciones(), value=ig.normalizar_menciones(list(marcadas or []) + [cuenta]))
 
-    def cargar_listas(marcadas=None, auto=None, a_mano=None, ep=None, todos=False, actual=None):
+    def cargar_listas(marcadas=None, auto=None, a_mano=None, ep=None, todos=False, actual=None, fab=None):
         """Vuelve a leer los .md y actualiza todos los desplegables (al abrir la app, al entrar
         en la pantalla y con «Recargar listas»)."""
         return (gr.update(choices=ig.catalogo_menciones(), value=ig.normalizar_menciones(marcadas or [])),
+                gr.update(choices=ig.fabricantes_conocidos(), value=fab or None),
                 gr.update(choices=ig.hashtags_preferentes(excluir=auto or []), value=[]),
                 gr.update(choices=ig.catalogo_hashtags(excluir=auto or []),
                           value=ig.normalizar_hashtags(a_mano or [])),
@@ -381,12 +387,19 @@ def construir(carpeta_fotos: Callable[[], Path]):
         lista, i = quitar_foto(lista, i)
         return (lista, i, *vista_carrusel(lista, i))
 
-    def marcar_del_fabricante(fab, marcadas):
-        recordadas = ig.menciones_recordadas(fab)
-        if not recordadas:
-            return gr.skip()
-        return gr.update(choices=ig.catalogo_menciones(),
-                         value=ig.normalizar_menciones(list(marcadas or []) + recordadas))
+    def marcar_del_fabricante(fab, marcadas, puestas):
+        """Al elegir o escribir el fabricante, sus cuentas pasan a las menciones (también si es
+        nuevo). Las que puso el fabricante anterior se quitan."""
+        cuentas_fab, nueva = ig.menciones_de_fabricante(fab)
+        if [m.lower() for m in cuentas_fab] == [m.lower() for m in puestas or []]:
+            return gr.skip(), gr.skip()
+        quitar = {m.lower() for m in puestas or []} - {m.lower() for m in cuentas_fab}
+        lista = [m for m in (marcadas or []) if str(m).lower() not in quitar]
+        if nueva and cuentas_fab:
+            gr.Info(f"Fabricante nuevo: añadido {' '.join(cuentas_fab)} a las menciones. "
+                    "Comprueba que la cuenta es la correcta.")
+        return (gr.update(choices=ig.catalogo_menciones(), value=ig.normalizar_menciones(lista + cuentas_fab)),
+                cuentas_fab)
 
     def guardar_nuevas(marcadas):
         """Las cuentas escritas a mano se guardan al momento para reutilizarlas."""
@@ -504,7 +517,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
 
     epoca.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
     todos_juegos.change(filtrar_juegos, [epoca, todos_juegos, juego], juego, queue=False)
-    fabricante.blur(marcar_del_fabricante, [fabricante, menciones_chk], menciones_chk, queue=False)
+    fabricante.change(marcar_del_fabricante, [fabricante, menciones_chk, menciones_fab],
+                      [menciones_chk, menciones_fab], queue=False)
     carrusel = [fotos, elegida, vista, info_carrusel]
     subir.upload(al_subir, [fotos, subir], [*carrusel, subir])
     b_ultimas.click(traer_ultimas, fotos, carrusel)
@@ -536,8 +550,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
     ruta_claude.blur(cambiar_claude, ruta_claude, [ruta_claude, estado_claude], queue=False)
     b_registro.click(guardar_registro, [fotos, caption, enlace_post, titulo_post, galeria, *campos],
                      [tabla_registro, enlace_post])
-    listas = [menciones_chk, tags_pref, tags_mano, info_libreria, juego, tabla_registro]
-    entradas_listas = [menciones_chk, tags_auto, tags_mano, epoca, todos_juegos, juego]
+    listas = [menciones_chk, fabricante, tags_pref, tags_mano, info_libreria, juego, tabla_registro]
+    entradas_listas = [menciones_chk, tags_auto, tags_mano, epoca, todos_juegos, juego, fabricante]
     libreria.submit(cambiar_libreria, libreria, libreria).then(cargar_listas, entradas_listas, listas)
     libreria.blur(cambiar_libreria, libreria, libreria).then(cargar_listas, entradas_listas, listas)
     b_libreria.click(escoger_libreria, None, libreria).then(cargar_listas, entradas_listas, listas)

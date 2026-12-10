@@ -444,9 +444,58 @@ def menciones_recordadas(fabricante: str) -> list[str]:
     for k, v in cuentas().items():
         if k.lower() == clave:
             return v
-    # Si no se ha usado aún, la de la librería de la app con ese nombre.
+    # Si no se ha usado aún, la de la librería de la app con ese nombre (o esa @cuenta).
     return [c["handle"] for c in cuentas_base()
-            if c["nombre"].lower() == clave or c["nombre"].lower().startswith(clave + " ")]
+            if c["nombre"].lower() == clave or c["nombre"].lower().startswith(clave + " ")
+            or c["handle"].lower() == "@" + clave.lstrip("@")]
+
+
+def _es_apartado_de_fabricantes(apartado: str) -> bool:
+    a = _sin_acentos(apartado or "").lower()
+    return a.startswith(("fabricantes", "disenadores", "escultores"))
+
+
+def fabricantes_conocidos() -> list[tuple[str, str]]:
+    """Opciones del desplegable «Fabricante o escultor»: (etiqueta, nombre).
+
+    Salen de la librería .md (apartados de fabricantes, diseñadores 3D y escultores) y de
+    los fabricantes ya usados en publicaciones anteriores. Cuando la librería sólo da la
+    @cuenta (listas de diseñadores), el nombre es la propia @cuenta."""
+    opciones: dict[str, tuple[str, str]] = {}
+    for fab, lista in cuentas().items():
+        if fab.strip():
+            etiqueta = f"{fab} · {' '.join(lista)}" if lista else fab
+            opciones.setdefault(fab.strip().lower(), (etiqueta, fab.strip()))
+    for c in cuentas_base():
+        if not _es_apartado_de_fabricantes(c.get("apartado", "")):
+            continue
+        nombre = c["nombre"].strip()
+        if not nombre or nombre == c.get("apartado") or _es_apartado_de_fabricantes(nombre):
+            nombre = c["handle"]
+        etiqueta = nombre if nombre == c["handle"] else f"{nombre} · {c['handle']}"
+        opciones.setdefault(nombre.lower(), (etiqueta, nombre))
+    return sorted(opciones.values(), key=lambda o: o[1].lstrip("@").lower())
+
+
+def menciones_de_fabricante(fabricante: str) -> tuple[list[str], bool]:
+    """Cuentas a mencionar para lo escrito o elegido en «Fabricante o escultor».
+
+    Devuelve (menciones, nueva). Si es conocido, sus cuentas guardadas o las de la librería.
+    Si es nuevo, la @cuenta que se haya escrito («Bob Sculpts @bobsculpts») o, sin ella, una
+    sacada del nombre («Bob Sculpts» → @bobsculpts); nueva=True para avisar de comprobarla."""
+    texto = (fabricante or "").strip()
+    if not texto:
+        return [], False
+    conocidas = menciones_recordadas(texto)
+    if conocidas:
+        return conocidas, False
+    escritas = normalizar_menciones(_RE_MENCION.findall(texto))
+    if escritas:
+        nombre = _RE_MENCION.sub("", texto).strip()
+        conocidas = menciones_recordadas(nombre) if nombre else []
+        return normalizar_menciones(escritas + conocidas), not conocidas
+    handle = re.sub(r"[^a-z0-9._]", "", _sin_acentos(texto).lower())[:30]
+    return (normalizar_menciones([handle]), True) if handle else ([], False)
 
 
 # --------------------------------------------------------------------------- #
@@ -626,7 +675,8 @@ def leer_libreria(ruta: Path | None = None) -> tuple[list[dict], list[str]]:
     def anadir(handle: str, nombre: str, comprobar: bool):
         if handle.lower() != CUENTA.lstrip("@").lower() and handle.lower() not in vistos:
             vistos.add(handle.lower())
-            cuentas_.append({"nombre": nombre[:60], "handle": f"@{handle}", "comprobar": comprobar})
+            cuentas_.append({"nombre": nombre[:60], "handle": f"@{handle}", "comprobar": comprobar,
+                             "apartado": apartado})
 
     for linea in texto.splitlines():
         bruta = linea.strip()
@@ -753,8 +803,22 @@ def componer_texto(hook: str, cuerpo: list[str], pregunta: str) -> str:
     return "\n\n".join(b for b in bloques if b)
 
 
+def menciones_en_texto(texto: str) -> set[str]:
+    """@cuentas (en minúsculas) que ya aparecen dentro del texto."""
+    return {f"@{m.lower().rstrip('.')}" for m in _RE_MENCION.findall(texto or "")}
+
+
+def menciones_finales(texto: str, menciones: list[str]) -> list[str]:
+    """Lista de menciones del final sin repetidos ni las que ya salen en el texto
+    (esas se quedan donde están, dentro del texto)."""
+    dentro = menciones_en_texto(texto)
+    return [m for m in normalizar_menciones(list(menciones or [])) if m.lower() not in dentro]
+
+
 def unir_caption(texto: str, menciones: list[str], etiquetas: list[str]) -> str:
-    """Texto + menciones + hashtags (separados del texto por una línea en blanco)."""
+    """Texto + menciones + hashtags (separados del texto por una línea en blanco). Una
+    mención que ya está en el texto no se repite en la lista del final."""
+    menciones = menciones_finales(texto, menciones)
     bloques = [(texto or "").strip()]
     if menciones:
         bloques.append(" ".join(menciones))
