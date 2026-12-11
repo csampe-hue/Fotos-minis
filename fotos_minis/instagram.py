@@ -300,6 +300,7 @@ class Datos:
     pinturas: str = ""                  # marca de pintura (hashtag opcional)
     en_curso: bool = False              # trabajo en curso (WIP)
     notas: str = ""                     # cualquier otra cosa para el texto
+    enfoque: str = ""                   # texto libre: temática o ideas a destacar (dirige a Claude)
     fecha: date | None = None           # día de publicación (para #wipwednesday)
 
     @property
@@ -948,6 +949,12 @@ def _pedido(d: Datos, n_fotos: int, anteriores: str = "") -> str:
              ("Paints used", d.pinturas), ("Work in progress", "yes" if d.en_curso else "no"),
              ("Other notes from Carlos", d.notas)]
     lineas += [f"{k}: {v.strip()}" for k, v in pares if v and v.strip()]
+    if d.enfoque.strip():
+        lineas.append("Carlos's direction for this post (written by him, possibly in Spanish). Use it to "
+                      "choose the theme and angle of the hook, body and question, and make sure the ideas "
+                      "he wants to highlight come through. Write them in your own words in English, do not "
+                      "translate them literally, and still describe only what the photos show:\n"
+                      + d.enfoque.strip())
     if anteriores.strip():
         lineas.append("Recent captions (vary the hook and the question, do not repeat them):\n"
                       + anteriores.strip())
