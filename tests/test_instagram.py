@@ -402,3 +402,27 @@ def test_mencion_repetida_se_queda_en_el_texto_y_no_al_final():
     cap = ig.unir_caption(texto, ["@hokusa_3d_designs", "@zenitminiatures", "@ZenitMiniatures"], ["#saga"])
     assert cap == texto + "\n\n@zenitminiatures\n\n#saga"
     assert ig.unir_caption("Thanks @zenitminiatures", ["@zenitminiatures"], []) == "Thanks @zenitminiatures"
+
+
+def test_enfoque_libre_llega_a_claude(tmp_path):
+    enfoque = "céntrate en el contraste del tartán; es mi primera banda para SAGA"
+    d = ig.Datos(miniatura="Gaesatae", enfoque=enfoque)
+    assert enfoque in ig._pedido(d, 2) and "direction for this post" in ig._pedido(d, 2)
+    assert "direction for this post" not in ig._pedido(ig.Datos(miniatura="Gaesatae"), 2)
+    assert enfoque in ig.prompt_para_claude_ai(d, 2)
+    vistas = {}
+
+    class Resultado:
+        returncode = 0
+        stderr = ""
+        stdout = json.dumps({"is_error": False, "structured_output": {
+            "hook": "h", "body": [], "question": "q?", "alt_text": "", "format": ""}})
+
+    def ejecutar(orden, **kw):
+        vistas["pedido"] = orden[orden.index("-p") + 1]
+        return Resultado()
+
+    ig.caption_claude_code(d, [_foto(tmp_path)], ejecutable="claude", ejecutar=ejecutar)
+    assert enfoque in vistas["pedido"]
+    # La plantilla no copia el enfoque tal cual en el texto: es una indicación para Claude.
+    assert enfoque not in ig.caption_plantilla(d, 1).caption

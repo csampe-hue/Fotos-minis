@@ -112,12 +112,12 @@ def copiar_portapapeles(texto: str) -> bool:
 
 
 def _datos(miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas,
-           pinturas, en_curso, notas, menciones=()) -> ig.Datos:
+           pinturas, en_curso, notas, enfoque="", menciones=()) -> ig.Datos:
     return ig.Datos(miniatura=miniatura or "", fabricante=fabricante or "",
                     menciones=ig.normalizar_menciones(list(menciones)), epoca=epoca or "ww2",
                     juego=juego or "otro", juego_otro=juego_otro or "", ejercito=ejercito or "",
                     tecnicas=tecnicas or "", pinturas=pinturas or "", en_curso=bool(en_curso),
-                    notas=notas or "", fecha=date.today())
+                    notas=notas or "", enfoque=enfoque or "", fecha=date.today())
 
 
 def _info_hook(texto: str) -> str:
@@ -236,6 +236,12 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 en_curso = gr.Checkbox(label="Trabajo en curso (WIP)", value=False)
             notas = gr.Textbox(label="Notas para el texto (opcional)", lines=2,
                                placeholder="Un dato, una anécdota de partida…")
+            enfoque = gr.Textbox(label="Enfoque e ideas para el texto de Claude (opcional)", lines=4,
+                                 placeholder="Texto libre: la temática que quieres, ideas a destacar, el tono… "
+                                             "p. ej. «céntrate en el contraste del tartán con la piel; menciona "
+                                             "que es mi primera banda para SAGA»",
+                                 info="Claude lo usa como contexto, además de las fotos, para dirigir el "
+                                      "hook, el cuerpo y la pregunta. Puedes escribirlo en español.")
             usar_claude = gr.Checkbox(label="Redactar el texto con Claude (mira las fotos)", value=True,
                                       info="Usa Claude Code de este ordenador con tu suscripción (sin clave "
                                            "de API). Si no está, usa una plantilla.")
@@ -315,7 +321,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
     pregunta = gr.State("")
     registrado = gr.State("")
 
-    campos = [miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas, pinturas, en_curso, notas]
+    campos = [miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas, pinturas, en_curso, notas,
+              enfoque]
     seleccion = [texto, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
 
     def filtrar_juegos(ep, todos, actual):
