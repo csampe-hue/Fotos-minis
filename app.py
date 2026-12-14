@@ -69,6 +69,21 @@ def carpeta_fotos() -> Path:
     return preferencias.carpeta_guardado()
 
 
+# Nombre del resultado → foto original que lo generó (en esta sesión de la app), para
+# avisar cuando otra foto con el mismo nombre (IMG_0001 de otro día) va a sustituirlo.
+_origen_de_resultado: dict[str, str] = {}
+
+
+def _avisar_si_otra_foto(ruta, nombre: str) -> None:
+    nombre = str(carpeta_fotos() / nombre)      # sólo se sustituye dentro de la misma carpeta
+    previa = _origen_de_resultado.get(nombre)
+    origen = str(ruta)
+    if previa is not None and previa != origen:
+        gr.Warning(f"Ya había un «{Path(nombre).name}» de otra foto con el mismo nombre: se ha sustituido. "
+                   "Si quieres conservar los dos, renombra una de las fotos originales.")
+    _origen_de_resultado[nombre] = origen
+
+
 def _guardar_copia(origen: Path, nombre: str) -> Path:
     """Copia el resultado a la carpeta «fotos». Con el mismo nombre se sobrescribe:
     al hacer varias pruebas con la misma foto original sólo queda la última."""
@@ -130,6 +145,9 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
     if _clave(arr, modelo, huecos) not in _cache_mascaras:
         progress(0.1, desc="Recortando la figura… (la primera foto tarda más: se cargan los modelos)")
     alfa, primer_plano = _mascara(arr, modelo, huecos)
+    if (alfa > 0.5).mean() < 0.001:
+        gr.Warning("No se detecta ninguna figura en esta foto: el resultado sale negro. "
+                   "Prueba con otro modelo de recorte o con una foto con más contraste con el fondo.")
     progress(0.9, desc="Componiendo el fondo…")
     op = _opciones(*ajustes)
     suelo_m = None
@@ -170,6 +188,7 @@ def procesar_una(ruta, modelo, huecos, *ajustes, request: gr.Request = None, pro
     resultado = Image.fromarray(grupo)
     resultado.info.update(img.info)
     guardar(resultado, destino)
+    _avisar_si_otra_foto(ruta, destino.name)
     guardado = _guardar_copia(destino, destino.name)
     aviso = _aviso_guardado(guardado)
     descarga = destino
@@ -324,39 +343,61 @@ def _grupo_ampliado(r, op: OpcionesEstudio, nombre: str, imagen: np.ndarray | No
     return im
 
 
+def _una_del_lote(f, op: OpcionesEstudio, modelo, huecos, carpeta: Path) -> list[str]:
+    """Procesa una foto del lote y devuelve los nombres de los ficheros que ha creado en ``carpeta``."""
+    nombres = []
+    r = procesar(f, op, modelo=modelo, rellenar_huecos_px=int(huecos))
+    original = np.asarray(cargar(f))
+    estudio = _grupo_ampliado(r, op, Path(f).name, original)
+    nombre = f"{Path(f).stem}_estudio.png"
+    guardar(estudio, carpeta / nombre)
+    nombres.append(nombre)
+    n = partes_de_imagen(estudio) if op.carrusel else 0
+    if n:
+        for i, parte in enumerate(dividir(estudio, n), 1):
+            nombre = nombre_parte(Path(f).stem, i, n)
+            guardar(parte, carpeta / nombre)
+            nombres.append(nombre)
+    if op.individuales:
+        alfa_f = np.asarray(r.mascara, np.float32) / 255.0
+        avisos_sr: list[str] = []
+        lista, _ = fotos_individuales(np.asarray(r.estudio), alfa_f, op, original, avisos=avisos_sr)
+        for msg in avisos_sr:
+            gr.Warning(f"{Path(f).name}: {msg}")
+        for i, (trozo, _) in enumerate(lista, 1):
+            nombre = nombre_individual(Path(f).stem, i)
+            guardar(Image.fromarray(trozo), carpeta / nombre)
+            nombres.append(nombre)
+    return nombres
+
+
 def procesar_lote(ficheros, modelo, huecos, *ajustes, progress=gr.Progress()):
+    """Procesa varias fotos. Una foto que falla (dañada, formato no soportado…) no detiene
+    el lote: se avisa y se sigue con las demás."""
     if not ficheros:
         return None, ""
     op = _opciones(*ajustes)
     carpeta = Path(tempfile.mkdtemp())
     zip_path = carpeta / "fotos_estudio.zip"
+    fallidas: list[str] = []
     with zipfile.ZipFile(zip_path, "w") as z:
         for f in progress.tqdm(ficheros, desc="Procesando"):
-            r = procesar(f, op, modelo=modelo, rellenar_huecos_px=int(huecos))
-            original = np.asarray(cargar(f))
-            estudio = _grupo_ampliado(r, op, Path(f).name, original)
-            nombre = f"{Path(f).stem}_estudio.png"
-            guardar(estudio, carpeta / nombre)
-            z.write(carpeta / nombre, nombre)
-            n = partes_de_imagen(estudio) if op.carrusel else 0
-            if n:
-                for i, parte in enumerate(dividir(estudio, n), 1):
-                    nombre = nombre_parte(Path(f).stem, i, n)
-                    guardar(parte, carpeta / nombre)
-                    z.write(carpeta / nombre, nombre)
-            if op.individuales:
-                alfa_f = np.asarray(r.mascara, np.float32) / 255.0
-                avisos_sr: list[str] = []
-                lista, _ = fotos_individuales(np.asarray(r.estudio), alfa_f, op, original,
-                                              avisos=avisos_sr)
-                for msg in avisos_sr:
-                    gr.Warning(f"{Path(f).name}: {msg}")
-                for i, (trozo, _) in enumerate(lista, 1):
-                    nombre = nombre_individual(Path(f).stem, i)
-                    guardar(Image.fromarray(trozo), carpeta / nombre)
-                    z.write(carpeta / nombre, nombre)
+            ruta = f if isinstance(f, str) else getattr(f, "name", str(f))
+            try:
+                nombres = _una_del_lote(ruta, op, modelo, huecos, carpeta)
+            except Exception as e:  # noqa: BLE001 - una foto mala no debe tirar el lote entero
+                fallidas.append(Path(ruta).name)
+                gr.Warning(f"{Path(ruta).name}: no se ha podido procesar ({type(e).__name__}). Se sigue con las demás.")
+                continue
+            for nombre in nombres:
+                z.write(carpeta / nombre, nombre)
+    if len(fallidas) == len(ficheros):
+        raise gr.Error("No se ha podido procesar ninguna foto: " + ", ".join(fallidas))
     guardado = _guardar_copia(zip_path, f"fotos_estudio_{datetime.now():%Y-%m-%d_%H-%M-%S}.zip")
-    return str(zip_path), _aviso_guardado(guardado)
+    aviso = _aviso_guardado(guardado)
+    if fallidas:
+        aviso += f". ⚠️ Sin procesar ({len(fallidas)}): {', '.join(fallidas)}"
+    return str(zip_path), aviso
 
 
 def limpiar(request: gr.Request = None):

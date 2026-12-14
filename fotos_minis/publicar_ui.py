@@ -459,11 +459,13 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 gr.update(choices=ig.catalogo_hashtags(excluir=pub.hashtags + pref), value=[]),
                 cap, info, pub.alt_text, ig.texto_musica(pub.musica), titulos_txt, sub, pngs,
                 ig.instrucciones_historia(menc, pub.pregunta, encuesta=pub.encuesta), pub.pregunta, "",
-                gr.update(choices=ig.catalogo_menciones(), value=menc))
+                gr.update(choices=ig.catalogo_menciones(), value=menc), "")   # nueva publicación: aún sin registrar
 
     def registrar(cap, ya, fab, marcadas, nuevas, auto, pref, a_mano):
-        """Guarda en el historial menciones y hashtags usados (una vez por publicación)."""
-        if not cap or cap == ya:
+        """Guarda en el historial menciones y hashtags usados (una vez por publicación: aunque
+        se edite el texto y se vuelva a copiar o guardar, no se cuentan de nuevo hasta que se
+        prepare otra publicación)."""
+        if not cap or ya:
             return ya
         menc = menciones_elegidas(marcadas, nuevas)
         ig.registrar_uso(menc, hashtags_elegidos(auto, pref, a_mano), ig.normalizar_hashtags(a_mano))
@@ -545,7 +547,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
         evento(componer, seleccion, [caption, info_tags], queue=False, show_progress="hidden")
     b_preparar.click(preparar, [fotos, usar_claude, menciones_chk, menciones_nuevas, *campos],
                      [aviso, formato, texto, info_hook, tags_auto, tags_pref, tags_mano, caption, info_tags, alt, musica,
-                      titulos, subtitulo, galeria, instrucciones, pregunta, guardado, menciones_chk])
+                      titulos, subtitulo, galeria, instrucciones, pregunta, guardado, menciones_chk,
+                      registrado])
     b_prompt.click(copiar_prompt, [fotos, *campos], None)
     b_historias.click(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria)
     datos_registro = [registrado, fabricante, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
