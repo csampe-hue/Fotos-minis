@@ -281,7 +281,6 @@ def juegos_para(epoca: str | None, todos: bool = False) -> list[tuple[str, str]]
             opciones.append((v["nombre"], k))
     return opciones
 
-HASHTAGS_HISPANOS = ["#pintarminiaturas", "#wargamesespaña"]
 HASHTAGS_COMUNIDAD = ["#tabletopgaming", "#paintedminiatures"]
 
 
@@ -358,25 +357,34 @@ def normalizar_menciones(texto) -> list[str]:
 
 def hashtags(d: Datos) -> list[str]:
     """10–15 hashtags, de más a menos importante. Los 5 primeros: bloque principal."""
-    info = juegos().get(d.juego)
-    juego = info["hashtag"] if info else _etiqueta(d.nombre_juego)
+    info = juegos().get(d.juego) or {}
+    # «Otro»: el hashtag sale del nombre que escribe Carlos. Un reglamento de la librería sin
+    # hashtag propio no se inventa (el bloque principal empieza por #wargaming).
+    juego = _etiqueta(d.juego_otro) if d.juego == "otro" else info.get("hashtag", "")
+    if d.juego in JUEGOS_WARHAMMER:
+        tercero = "#warhammercommunity"
+    elif d.epoca == "fantasia":
+        tercero = "#fantasyminiatures"
+    elif d.es_scifi:
+        tercero = "#scifiminiatures"
+    else:
+        tercero = "#historicalwargaming"
     principal = [
         juego or "#wargaming",
         "#28mmminiatures" if d.es_scifi else "#28mmwargaming",
-        "#warhammercommunity" if d.juego in JUEGOS_WARHAMMER else
-        ("#scifiminiatures" if d.es_scifi else "#historicalwargaming"),
+        tercero,
         "#miniaturepainting",
         "#sampepainting",
     ]
     ampliado = list(EPOCAS.get(d.epoca, {}).get("hashtags", []))
     ampliado += HASHTAGS_COMUNIDAD
-    if d.pinturas.strip():
-        ampliado.append(_etiqueta(d.pinturas))
+    # Una o varias marcas: «Vallejo, Army Painter» → #vallejo #armypainter.
+    # (Los que salen de lo que escribe Carlos pueden ir en español; los genéricos, siempre en inglés.)
+    ampliado += [_etiqueta(m) for m in re.split(r"[,;/&+]|\s+(?:y|and)\s+", d.pinturas or "") if m.strip()]
     fecha = d.fecha or date.today()
     if d.en_curso and fecha.weekday() == 2:      # miércoles
         ampliado.append("#wipwednesday")
-    ampliado += ["#wargaming", "#paintingminiatures"]
-    ampliado += HASHTAGS_HISPANOS
+    ampliado += ["#wargaming", "#paintingminiatures"]     # los automáticos, siempre en inglés
     salida, vistos = [], set()
     for h in principal + ampliado:
         if h and h.lower() not in vistos:
@@ -941,8 +949,16 @@ def _imagen_para_claude(ruta: str | Path, lado: int = 1568) -> dict:
                        "data": base64.standard_b64encode(buf.getvalue()).decode("ascii")}}
 
 
-def _pedido(d: Datos, n_fotos: int, anteriores: str = "") -> str:
-    lineas = [f"Photos attached: {n_fotos}."]
+MAX_FOTOS_CLAUDE = 6         # fotos que se envían a Claude (las primeras del carrusel)
+
+
+def _pedido(d: Datos, n_fotos: int, anteriores: str = "", vistas: int | None = None) -> str:
+    vistas = n_fotos if vistas is None else vistas
+    if vistas < n_fotos:
+        lineas = [f"Photos attached: {vistas} (the first {vistas} of a {n_fotos}-photo carousel). "
+                  f"Use only these {vistas} photos (numbers 1-{vistas}) for the story frames."]
+    else:
+        lineas = [f"Photos attached: {n_fotos}."]
     pares = [("Miniature", d.miniatura), ("Manufacturer / sculptor", d.fabricante),
              ("Period", EPOCAS.get(d.epoca, {}).get("nombre", "")), ("Ruleset", d.nombre_juego),
              ("Army / warband / faction", d.ejercito), ("Techniques to highlight", d.tecnicas),
@@ -974,8 +990,9 @@ def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=Non
     import anthropic
 
     cliente = cliente or anthropic.Anthropic()
-    contenido = [_imagen_para_claude(f) for f in fotos[:6]]
-    contenido.append({"type": "text", "text": _pedido(d, len(fotos), anteriores)})
+    enviadas = fotos[:MAX_FOTOS_CLAUDE]
+    contenido = [_imagen_para_claude(f) for f in enviadas]
+    contenido.append({"type": "text", "text": _pedido(d, len(fotos), anteriores, len(enviadas))})
     respuesta = cliente.messages.create(
         model=MODELO_CLAUDE,
         max_tokens=16000,
@@ -987,7 +1004,7 @@ def caption_claude(d: Datos, fotos: list[str], anteriores: str = "", cliente=Non
     if respuesta.stop_reason == "refusal":
         raise RuntimeError("Claude no ha redactado el texto.")
     texto = next(b.text for b in respuesta.content if b.type == "text")
-    return _publicacion_de(d, json.loads(texto), len(fotos), "Claude (API)")
+    return _publicacion_de(d, json.loads(texto), len(fotos), "Claude (API)", len(enviadas))
 
 
 # --------------------------------------------------------------------------- #
@@ -1098,14 +1115,14 @@ def caption_claude_code(d: Datos, fotos: list[str], anteriores: str = "", ejecut
     ejecutar = ejecutar or subprocess.run
     with tempfile.TemporaryDirectory(prefix="fotos_minis_ig_") as tmp:
         rutas = []
-        for i, f in enumerate(fotos[:6], 1):
+        for i, f in enumerate(fotos[:MAX_FOTOS_CLAUDE], 1):
             im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
             im.thumbnail((1568, 1568))
             r = Path(tmp) / f"foto_{i:02d}.jpg"
             im.save(r, "JPEG", quality=88)
             rutas.append(str(r))
         pedido = ("Look at these photos first (read each file):\n" + "\n".join(rutas) + "\n\n"
-                  + _pedido(d, len(fotos), anteriores)
+                  + _pedido(d, len(fotos), anteriores, len(rutas))
                   + "\n\nReturn only the JSON object with the requested fields.")
         orden = [ejecutable, "-p", pedido, "--output-format", "json",
                  "--json-schema", json.dumps(ESQUEMA), "--append-system-prompt", _sistema(),
@@ -1125,15 +1142,15 @@ def caption_claude_code(d: Datos, fotos: list[str], anteriores: str = "", ejecut
         if not m:
             raise RuntimeError("Claude Code no devolvió el texto")
         datos = json.loads(m.group(0))
-    return _publicacion_de(d, datos, len(fotos), "Claude Code")
+    return _publicacion_de(d, datos, len(fotos), "Claude Code", min(len(fotos), MAX_FOTOS_CLAUDE))
 
 
-def _publicacion_de(d: Datos, r: dict, n_fotos: int, origen: str) -> Publicacion:
+def _publicacion_de(d: Datos, r: dict, n_fotos: int, origen: str, vistas: int | None = None) -> Publicacion:
     etiquetas = hashtags(d)
     hook = str(r["hook"]).strip()
     aviso = f"El hook tiene {len(hook)} caracteres (máximo {LIMITE_HOOK})." if len(hook) > LIMITE_HOOK else ""
     texto = componer_texto(hook, list(r.get("body") or []), str(r.get("question", "")))
-    historia = guion_de_claude(r, n_fotos)
+    historia = guion_de_claude(r, n_fotos if vistas is None else vistas)   # sólo fotos que Claude ha visto
     titulos = [t for _, t, _ in historia] or \
         [str(t).strip().upper() for t in (r.get("story_titles") or []) if str(t).strip()][:5]
     encuesta = [str(o).strip() for o in ((r.get("story") or {}).get("poll_options") or []) if str(o).strip()][:4]
@@ -1440,40 +1457,85 @@ def _nombre_carpeta(d: Datos, hoy: date | None = None) -> str:
     return f"{hoy.isoformat()} {base[:40] or 'publicacion'}"
 
 
+def _id_guardado(carpeta: Path) -> str | None:
+    """Identificador de la publicación guardada en ``carpeta`` (None si no hay ninguna)."""
+    try:
+        return str(json.loads((carpeta / "publicacion.json").read_text(encoding="utf-8")).get("id", ""))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _carpeta_para(raiz: Path, nombre: str, ident: str) -> Path:
+    """La carpeta de la publicación. Si ya existe con OTRA publicación (otro ``ident``), se usa
+    «nombre (2)», «nombre (3)»…, para no pisarla. Sin ``ident`` se reutiliza siempre."""
+    carpeta, n = raiz / nombre, 1
+    while ident:
+        if not carpeta.exists() or _id_guardado(carpeta) == ident:
+            break
+        n += 1
+        carpeta = raiz / f"{nombre} ({n})"
+    return carpeta
+
+
+def _ficheros_de_la_app(carpeta: Path) -> list[Path]:
+    return (list(carpeta.glob("[0-9][0-9].jpg")) + list(carpeta.glob("historia_[0-9][0-9].png"))
+            + [carpeta / "publicacion.txt", carpeta / "publicacion.json"])
+
+
 def exportar(destino: Path, d: Datos, pub: Publicacion, fotos: list[str],
-             pantallas: list[Image.Image], hoy: date | None = None) -> Path:
+             pantallas: list[Image.Image], hoy: date | None = None, ident: str = "") -> Path:
     """Guarda todo en ``destino/Instagram/<fecha> <miniatura>/``: fotos numeradas en el
-    orden del carrusel, pantallas de historia y un publicacion.txt listo para copiar."""
-    carpeta = Path(destino) / "Instagram" / _nombre_carpeta(d, hoy)
-    carpeta.mkdir(parents=True, exist_ok=True)
-    for i, f in enumerate(fotos, 1):
-        im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
-        im.save(carpeta / f"{i:02d}.jpg", "JPEG", quality=95)
-    for i, p in enumerate(pantallas, 1):
-        p.save(carpeta / f"historia_{i:02d}.png")
-    texto = "\n".join([
-        f"FORMATO: {pub.formato}",
-        "",
-        "CAPTION",
-        "-------",
-        pub.caption,
-        "",
-        "ALT TEXT",
-        "--------",
-        pub.alt_text,
-        "",
-        "MÚSICA (sugerencias)",
-        "--------------------",
-        *[f"{i}. {e} · buscar «{b}» · {fr}" for i, (e, b, fr) in enumerate(pub.musica, 1)],
-        "",
-        "HISTORIA",
-        "--------",
-        instrucciones_historia(normalizar_menciones(re.findall(r"@[\w.]+", pub.caption)), pub.pregunta),
-    ])
-    (carpeta / "publicacion.txt").write_text(texto + "\n", encoding="utf-8")
-    (carpeta / "publicacion.json").write_text(
-        json.dumps({"datos": {**asdict(d), "fecha": (d.fecha or hoy or date.today()).isoformat()},
-                    "publicacion": asdict(pub)}, ensure_ascii=False, indent=2), encoding="utf-8")
+    orden del carrusel, pantallas de historia y un publicacion.txt listo para copiar.
+
+    ``ident`` identifica la publicación preparada: volver a guardarla sustituye lo de la vez
+    anterior (sin dejar fotos o pantallas viejas mezcladas), y otra publicación con el mismo
+    nombre ese día va a otra carpeta. Todo se escribe primero en una carpeta temporal: si algo
+    falla, lo que ya estaba guardado queda intacto. Otros ficheros del usuario no se tocan."""
+    import shutil
+    import tempfile
+    raiz = Path(destino) / "Instagram"
+    raiz.mkdir(parents=True, exist_ok=True)
+    for huerfana in raiz.glob(".guardando-*"):          # de un guardado interrumpido
+        shutil.rmtree(huerfana, ignore_errors=True)
+    carpeta = _carpeta_para(raiz, _nombre_carpeta(d, hoy), ident)
+    tmp = Path(tempfile.mkdtemp(prefix=".guardando-", dir=raiz))
+    try:
+        for i, f in enumerate(fotos, 1):
+            im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
+            im.save(tmp / f"{i:02d}.jpg", "JPEG", quality=95)
+        for i, p in enumerate(pantallas, 1):
+            p.save(tmp / f"historia_{i:02d}.png")
+        texto = "\n".join([
+            f"FORMATO: {pub.formato}",
+            "",
+            "CAPTION",
+            "-------",
+            pub.caption,
+            "",
+            "ALT TEXT",
+            "--------",
+            pub.alt_text,
+            "",
+            "MÚSICA (sugerencias)",
+            "--------------------",
+            *[f"{i}. {e} · buscar «{b}» · {fr}" for i, (e, b, fr) in enumerate(pub.musica, 1)],
+            "",
+            "HISTORIA",
+            "--------",
+            instrucciones_historia(normalizar_menciones(re.findall(r"@[\w.]+", pub.caption)), pub.pregunta),
+        ])
+        (tmp / "publicacion.txt").write_text(texto + "\n", encoding="utf-8")
+        (tmp / "publicacion.json").write_text(
+            json.dumps({"id": ident, "datos": {**asdict(d), "fecha": (d.fecha or hoy or date.today()).isoformat()},
+                        "publicacion": asdict(pub)}, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Todo listo: se sustituyen los ficheros de la app de la vez anterior.
+        carpeta.mkdir(parents=True, exist_ok=True)
+        for viejo in _ficheros_de_la_app(carpeta):
+            viejo.unlink(missing_ok=True)
+        for nuevo in tmp.iterdir():
+            nuevo.replace(carpeta / nuevo.name)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return carpeta
 
 
@@ -1483,7 +1545,8 @@ def captions_anteriores(destino: Path, n: int = 3) -> str:
     if not raiz.is_dir():
         return ""
     salida = []
-    for j in sorted(raiz.glob("*/publicacion.json"), reverse=True)[:n]:
+    guardadas = [j for j in raiz.glob("*/publicacion.json") if not j.parent.name.startswith(".")]
+    for j in sorted(guardadas, reverse=True)[:n]:
         try:
             pub = json.loads(j.read_text(encoding="utf-8"))["publicacion"]
             salida.append(f"- hook: {pub['hook']} | question: {pub['pregunta']}")

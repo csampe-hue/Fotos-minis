@@ -13,6 +13,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("FOTOS_MINIS_PERFILES", str(tmp_path / "perfiles.json"))
     import app as modulo
     modulo._ultimas_firmas.clear()
+    modulo._origen_de_resultado.clear()
     return modulo
 
 
@@ -82,3 +83,67 @@ def test_otra_pestana_con_la_misma_foto_tambien_obtiene_resultado(app, tmp_path)
                                 progress=lambda *x, **k: None)
     assert a[2] and b[2]                                   # las dos pestañas tienen resultado
     assert repetida[0] is not None and not isinstance(repetida[0], tuple)  # en la misma, se omite
+
+
+def test_aviso_si_otra_foto_con_el_mismo_nombre_sustituye_el_resultado(app, tmp_path, monkeypatch):
+    avisos = []
+    monkeypatch.setattr(app.gr, "Warning", lambda m, *a, **k: avisos.append(m))
+    app._origen_de_resultado.clear()
+    for carpeta, color in [("dia1", 120), ("dia2", 90)]:
+        (tmp_path / carpeta).mkdir()
+        ruta, img, alfa = _foto(tmp_path / carpeta, "IMG_0001.png", color)
+        _precargar(app, img, alfa)
+        _procesar(app, ruta)
+        if carpeta == "dia1":
+            _procesar(app, ruta, halo=0.5)               # otra prueba con la misma foto: sin aviso
+            assert not [a for a in avisos if "mismo nombre" in a]
+    assert any("mismo nombre" in a for a in avisos)
+
+
+def test_aviso_si_no_se_detecta_figura(app, tmp_path, monkeypatch):
+    avisos = []
+    monkeypatch.setattr(app.gr, "Warning", lambda m, *a, **k: avisos.append(m))
+    ruta, img, _ = _foto(tmp_path, "vacia.png", 120)
+    _precargar(app, img, np.zeros(img.shape[:2], np.float32))
+    _procesar(app, ruta)
+    assert any("ninguna figura" in a for a in avisos)
+
+
+def test_lote_sigue_si_una_foto_esta_danada(app, tmp_path, monkeypatch):
+    import zipfile
+    avisos = []
+    monkeypatch.setattr(app.gr, "Warning", lambda m, *a, **k: avisos.append(m))
+    buena, img, alfa = _foto(tmp_path, "buena.png", 120)
+    rota = tmp_path / "rota.jpg"
+    rota.write_bytes(b"no es una imagen")
+    real = app.procesar
+    monkeypatch.setattr(app, "procesar", lambda f, op, **k: real(f, op, alfa=alfa))
+
+    class Progreso:
+        def tqdm(self, it, **k):
+            return it
+
+    zip_path, aviso = app.procesar_lote([str(rota), str(buena)], "combinado", 0, *_ajustes(app),
+                                        progress=Progreso())
+    assert zipfile.ZipFile(zip_path).namelist() == ["buena_estudio.png"]
+    assert "rota.jpg" in aviso and any("rota.jpg" in a for a in avisos)
+    with pytest.raises(app.gr.Error):
+        app.procesar_lote([str(rota)], "combinado", 0, *_ajustes(app), progress=Progreso())
+
+
+def test_lote_con_dos_fotos_del_mismo_nombre_no_pierde_ninguna(app, tmp_path, monkeypatch):
+    import zipfile
+    rutas = []
+    for carpeta, color in [("dia1", 120), ("dia2", 90)]:
+        (tmp_path / carpeta).mkdir()
+        ruta, img, alfa = _foto(tmp_path / carpeta, "IMG_0001.png", color)
+        rutas.append(str(ruta))
+    from fotos_minis.proceso import procesar as real
+    monkeypatch.setattr(app, "procesar", lambda f, op, **k: real(f, op, alfa=alfa))
+
+    class Progreso:
+        def tqdm(self, it, **k):
+            return it
+
+    zip_path, _ = app.procesar_lote(rutas, "combinado", 0, *_ajustes(app), progress=Progreso())
+    assert sorted(zipfile.ZipFile(zip_path).namelist()) == ["IMG_0001_2_estudio.png", "IMG_0001_estudio.png"]

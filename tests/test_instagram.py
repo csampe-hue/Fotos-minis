@@ -426,3 +426,112 @@ def test_enfoque_libre_llega_a_claude(tmp_path):
     assert enfoque in vistas["pedido"]
     # La plantilla no copia el enfoque tal cual en el texto: es una indicación para Claude.
     assert enfoque not in ig.caption_plantilla(d, 1).caption
+
+
+# --- Auditoría (ronda 1) ---------------------------------------------------- #
+
+def test_reglamento_otro_da_su_hashtag():
+    d = ig.Datos(miniatura="Wizard", epoca="fantasia", juego="otro", juego_otro="Frostgrave")
+    assert ig.hashtags(d)[0] == "#frostgrave"
+
+
+def test_fantasia_no_lleva_hashtags_de_ciencia_ficcion():
+    d = ig.Datos(miniatura="Wizard", epoca="fantasia", juego="otro", juego_otro="Frostgrave")
+    etiquetas = ig.hashtags(d)
+    assert "#scifiminiatures" not in etiquetas and "#fantasyminiatures" in etiquetas[:5]
+    gw = ig.hashtags(ig.Datos(epoca="fantasia", juego="oldworld"))
+    assert "#warhammercommunity" in gw[:5] and "#scifiminiatures" not in gw
+
+
+def test_varias_marcas_de_pintura_dan_varios_hashtags():
+    etiquetas = ig.hashtags(ig.Datos(pinturas="Vallejo, Army Painter y AK"))
+    assert {"#vallejo", "#armypainter", "#ak"} <= set(etiquetas)
+
+
+@pytest.mark.parametrize("epoca,juego", [("ww2", "boltaction"), ("fantasia", "otro"), ("scifi", "warhammer40k"),
+                                         ("japon", "testofhonour")])
+def test_hashtags_automaticos_nunca_en_espanol(epoca, juego):
+    etiquetas = ig.hashtags(ig.Datos(epoca=epoca, juego=juego, juego_otro="Frostgrave", en_curso=True))
+    assert "#pintarminiaturas" not in etiquetas and "#wargamesespaña" not in etiquetas
+    assert all(h.isascii() for h in etiquetas)
+
+
+def test_volver_a_guardar_no_deja_fotos_ni_pantallas_viejas(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(3)]
+    d = ig.Datos(miniatura="Gaesatae warband")
+    pub = ig.caption_plantilla(d, 3)
+    pantallas = ig.historias(fotos, ["WARBAND"])
+    ig.exportar(tmp_path / "salida", d, pub, fotos, pantallas, hoy=date(2026, 12, 1))
+    carpeta = ig.exportar(tmp_path / "salida", d, pub, fotos[:1], pantallas[:1], hoy=date(2026, 12, 1))
+    assert sorted(p.name for p in carpeta.glob("*.jpg")) == ["01.jpg"]
+    assert sorted(p.name for p in carpeta.glob("historia_*.png")) == ["historia_01.png"]
+
+
+def test_con_mas_de_6_fotos_el_guion_solo_usa_las_que_ve_claude(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(9)]
+    pedido = {}
+
+    class Resultado:
+        returncode = 0
+        stderr = ""
+        stdout = json.dumps({"type": "result", "is_error": False, "structured_output": {
+            "hook": "Nine samurai.", "body": [], "question": "Which one?", "alt_text": "Samurai.",
+            "story": {"frames": [{"photo": 1, "title": "CLAN", "subtitle": "x"},
+                                 {"photo": 8, "title": "UNSEEN", "subtitle": "y"}], "poll_options": []},
+            "format": "carousel"}})
+
+    def ejecutar(orden, **kw):
+        pedido["texto"] = orden[2]
+        return Resultado()
+
+    p = ig.caption_claude_code(ig.Datos(miniatura="Samurai"), fotos, ejecutable="claude", ejecutar=ejecutar)
+    assert "Photos attached: 6 (the first 6 of a 9-photo carousel)" in pedido["texto"]
+    assert [t for _, t, _ in p.historia] == ["CLAN"]
+    assert p.formato == "carousel"
+
+
+# --- Auditoría (ronda 2) ---------------------------------------------------- #
+
+def test_otra_publicacion_con_el_mismo_nombre_va_a_otra_carpeta(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(2)]
+    d = ig.Datos(miniatura="Samurai")
+    pub = ig.caption_plantilla(d, 2)
+    a = ig.exportar(tmp_path / "s", d, pub, fotos, [], hoy=date(2026, 12, 1), ident="A")
+    (a / "notas_mias.txt").write_text("mío")
+    otra = ig.exportar(tmp_path / "s", d, pub, fotos[:1], [], hoy=date(2026, 12, 1), ident="B")
+    assert otra.name == "2026-12-01 Samurai (2)" and len(list(a.glob("*.jpg"))) == 2
+    otra_vez = ig.exportar(tmp_path / "s", d, pub, fotos[:1], [], hoy=date(2026, 12, 1), ident="A")
+    assert otra_vez == a and sorted(p.name for p in a.glob("*.jpg")) == ["01.jpg"]
+    assert (a / "notas_mias.txt").exists()               # los ficheros del usuario no se tocan
+
+
+def test_si_falla_el_guardado_queda_lo_anterior(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(3)]
+    d = ig.Datos(miniatura="Samurai")
+    pub = ig.caption_plantilla(d, 3)
+    carpeta = ig.exportar(tmp_path / "s", d, pub, fotos, [], hoy=date(2026, 12, 1), ident="A")
+    rota = tmp_path / "rota.jpg"
+    rota.write_bytes(b"no es una imagen")
+    with pytest.raises(Exception):
+        ig.exportar(tmp_path / "s", d, pub, [fotos[0], str(rota)], [], hoy=date(2026, 12, 1), ident="A")
+    assert sorted(p.name for p in carpeta.glob("*.jpg")) == ["01.jpg", "02.jpg", "03.jpg"]
+    assert [p.name for p in (tmp_path / "s" / "Instagram").iterdir()] == [carpeta.name]   # sin temporales
+
+
+# --- Auditoría (ronda 3) ---------------------------------------------------- #
+
+def test_carpeta_existente_sin_id_no_se_pisa(tmp_path):
+    fotos = [_foto(tmp_path, "0.png")]
+    d = ig.Datos(miniatura="Orco")
+    vieja = tmp_path / "s" / "Instagram" / "2026-12-01 Orco"
+    vieja.mkdir(parents=True)
+    (vieja / "02.jpg").write_bytes(b"x")
+    (vieja / "publicacion.json").write_text("{corrupto")
+    nueva = ig.exportar(tmp_path / "s", d, ig.caption_plantilla(d, 1), fotos, [], hoy=date(2026, 12, 1), ident="A")
+    assert nueva.name == "2026-12-01 Orco (2)" and (vieja / "02.jpg").exists()
+
+
+def test_hashtags_de_lo_que_escribe_carlos_pueden_ir_en_espanol():
+    etiquetas = ig.hashtags(ig.Datos(epoca="fantasia", juego="otro", juego_otro="El Señor de los Anillos",
+                                     pinturas="Vallejo y pinturas caseras"))
+    assert etiquetas[0] == "#elseñordelosanillos" and "#pinturascaseras" in etiquetas
