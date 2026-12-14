@@ -361,8 +361,6 @@ def hashtags(d: Datos) -> list[str]:
     # «Otro»: el hashtag sale del nombre que escribe Carlos. Un reglamento de la librería sin
     # hashtag propio no se inventa (el bloque principal empieza por #wargaming).
     juego = _etiqueta(d.juego_otro) if d.juego == "otro" else info.get("hashtag", "")
-    if not juego.isascii():                              # «#elseñordelosanillos»: los automáticos, en inglés
-        juego = ""
     if d.juego in JUEGOS_WARHAMMER:
         tercero = "#warhammercommunity"
     elif d.epoca == "fantasia":
@@ -381,8 +379,8 @@ def hashtags(d: Datos) -> list[str]:
     ampliado = list(EPOCAS.get(d.epoca, {}).get("hashtags", []))
     ampliado += HASHTAGS_COMUNIDAD
     # Una o varias marcas: «Vallejo, Army Painter» → #vallejo #armypainter.
-    ampliado += [e for m in re.split(r"[,;/&+]|\s+(?:y|and)\s+", d.pinturas or "") if m.strip()
-                 for e in [_etiqueta(m)] if e.isascii()]
+    # (Los que salen de lo que escribe Carlos pueden ir en español; los genéricos, siempre en inglés.)
+    ampliado += [_etiqueta(m) for m in re.split(r"[,;/&+]|\s+(?:y|and)\s+", d.pinturas or "") if m.strip()]
     fecha = d.fecha or date.today()
     if d.en_curso and fecha.weekday() == 2:      # miércoles
         ampliado.append("#wipwednesday")

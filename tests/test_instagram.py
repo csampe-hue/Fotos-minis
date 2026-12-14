@@ -531,7 +531,7 @@ def test_carpeta_existente_sin_id_no_se_pisa(tmp_path):
     assert nueva.name == "2026-12-01 Orco (2)" and (vieja / "02.jpg").exists()
 
 
-def test_hashtags_de_texto_libre_en_espanol_no_son_automaticos():
+def test_hashtags_de_lo_que_escribe_carlos_pueden_ir_en_espanol():
     etiquetas = ig.hashtags(ig.Datos(epoca="fantasia", juego="otro", juego_otro="El Señor de los Anillos",
-                                     pinturas="Vallejo y Pinturas Señorío"))
-    assert etiquetas[0] == "#wargaming" and "#vallejo" in etiquetas and "#pinturasseñorío" not in etiquetas
+                                     pinturas="Vallejo y pinturas caseras"))
+    assert etiquetas[0] == "#elseñordelosanillos" and "#pinturascaseras" in etiquetas
