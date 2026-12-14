@@ -343,19 +343,21 @@ def _grupo_ampliado(r, op: OpcionesEstudio, nombre: str, imagen: np.ndarray | No
     return im
 
 
-def _una_del_lote(f, op: OpcionesEstudio, modelo, huecos, carpeta: Path) -> list[str]:
-    """Procesa una foto del lote y devuelve los nombres de los ficheros que ha creado en ``carpeta``."""
+def _una_del_lote(f, op: OpcionesEstudio, modelo, huecos, carpeta: Path, base: str | None = None) -> list[str]:
+    """Procesa una foto del lote y devuelve los nombres de los ficheros que ha creado en ``carpeta``.
+    ``base`` es el nombre de salida (por defecto, el de la foto sin extensión)."""
     nombres = []
+    base = base or Path(f).stem
     r = procesar(f, op, modelo=modelo, rellenar_huecos_px=int(huecos))
     original = np.asarray(cargar(f))
     estudio = _grupo_ampliado(r, op, Path(f).name, original)
-    nombre = f"{Path(f).stem}_estudio.png"
+    nombre = f"{base}_estudio.png"
     guardar(estudio, carpeta / nombre)
     nombres.append(nombre)
     n = partes_de_imagen(estudio) if op.carrusel else 0
     if n:
         for i, parte in enumerate(dividir(estudio, n), 1):
-            nombre = nombre_parte(Path(f).stem, i, n)
+            nombre = nombre_parte(base, i, n)
             guardar(parte, carpeta / nombre)
             nombres.append(nombre)
     if op.individuales:
@@ -365,7 +367,7 @@ def _una_del_lote(f, op: OpcionesEstudio, modelo, huecos, carpeta: Path) -> list
         for msg in avisos_sr:
             gr.Warning(f"{Path(f).name}: {msg}")
         for i, (trozo, _) in enumerate(lista, 1):
-            nombre = nombre_individual(Path(f).stem, i)
+            nombre = nombre_individual(base, i)
             guardar(Image.fromarray(trozo), carpeta / nombre)
             nombres.append(nombre)
     return nombres
@@ -380,15 +382,22 @@ def procesar_lote(ficheros, modelo, huecos, *ajustes, progress=gr.Progress()):
     carpeta = Path(tempfile.mkdtemp())
     zip_path = carpeta / "fotos_estudio.zip"
     fallidas: list[str] = []
+    usados: set[str] = set()
     with zipfile.ZipFile(zip_path, "w") as z:
         for f in progress.tqdm(ficheros, desc="Procesando"):
             ruta = f if isinstance(f, str) else getattr(f, "name", str(f))
+            # Dos fotos con el mismo nombre (IMG_0001 de días distintos): la segunda lleva «_2».
+            base, k = Path(ruta).stem, 1
+            while base.lower() in usados:
+                k += 1
+                base = f"{Path(ruta).stem}_{k}"
             try:
-                nombres = _una_del_lote(ruta, op, modelo, huecos, carpeta)
+                nombres = _una_del_lote(ruta, op, modelo, huecos, carpeta, base)
             except Exception as e:  # noqa: BLE001 - una foto mala no debe tirar el lote entero
                 fallidas.append(Path(ruta).name)
                 gr.Warning(f"{Path(ruta).name}: no se ha podido procesar ({type(e).__name__}). Se sigue con las demás.")
                 continue
+            usados.add(base.lower())
             for nombre in nombres:
                 z.write(carpeta / nombre, nombre)
     if len(fallidas) == len(ficheros):

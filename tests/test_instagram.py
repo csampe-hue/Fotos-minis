@@ -488,3 +488,31 @@ def test_con_mas_de_6_fotos_el_guion_solo_usa_las_que_ve_claude(tmp_path):
     assert "Photos attached: 6 (the first 6 of a 9-photo carousel)" in pedido["texto"]
     assert [t for _, t, _ in p.historia] == ["CLAN"]
     assert p.formato == "carousel"
+
+
+# --- Auditoría (ronda 2) ---------------------------------------------------- #
+
+def test_otra_publicacion_con_el_mismo_nombre_va_a_otra_carpeta(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(2)]
+    d = ig.Datos(miniatura="Samurai")
+    pub = ig.caption_plantilla(d, 2)
+    a = ig.exportar(tmp_path / "s", d, pub, fotos, [], hoy=date(2026, 12, 1), ident="A")
+    (a / "notas_mias.txt").write_text("mío")
+    otra = ig.exportar(tmp_path / "s", d, pub, fotos[:1], [], hoy=date(2026, 12, 1), ident="B")
+    assert otra.name == "2026-12-01 Samurai (2)" and len(list(a.glob("*.jpg"))) == 2
+    otra_vez = ig.exportar(tmp_path / "s", d, pub, fotos[:1], [], hoy=date(2026, 12, 1), ident="A")
+    assert otra_vez == a and sorted(p.name for p in a.glob("*.jpg")) == ["01.jpg"]
+    assert (a / "notas_mias.txt").exists()               # los ficheros del usuario no se tocan
+
+
+def test_si_falla_el_guardado_queda_lo_anterior(tmp_path):
+    fotos = [_foto(tmp_path, f"{i}.png") for i in range(3)]
+    d = ig.Datos(miniatura="Samurai")
+    pub = ig.caption_plantilla(d, 3)
+    carpeta = ig.exportar(tmp_path / "s", d, pub, fotos, [], hoy=date(2026, 12, 1), ident="A")
+    rota = tmp_path / "rota.jpg"
+    rota.write_bytes(b"no es una imagen")
+    with pytest.raises(Exception):
+        ig.exportar(tmp_path / "s", d, pub, [fotos[0], str(rota)], [], hoy=date(2026, 12, 1), ident="A")
+    assert sorted(p.name for p in carpeta.glob("*.jpg")) == ["01.jpg", "02.jpg", "03.jpg"]
+    assert [p.name for p in (tmp_path / "s" / "Instagram").iterdir()] == [carpeta.name]   # sin temporales

@@ -129,3 +129,21 @@ def test_lote_sigue_si_una_foto_esta_danada(app, tmp_path, monkeypatch):
     assert "rota.jpg" in aviso and any("rota.jpg" in a for a in avisos)
     with pytest.raises(app.gr.Error):
         app.procesar_lote([str(rota)], "combinado", 0, *_ajustes(app), progress=Progreso())
+
+
+def test_lote_con_dos_fotos_del_mismo_nombre_no_pierde_ninguna(app, tmp_path, monkeypatch):
+    import zipfile
+    rutas = []
+    for carpeta, color in [("dia1", 120), ("dia2", 90)]:
+        (tmp_path / carpeta).mkdir()
+        ruta, img, alfa = _foto(tmp_path / carpeta, "IMG_0001.png", color)
+        rutas.append(str(ruta))
+    from fotos_minis.proceso import procesar as real
+    monkeypatch.setattr(app, "procesar", lambda f, op, **k: real(f, op, alfa=alfa))
+
+    class Progreso:
+        def tqdm(self, it, **k):
+            return it
+
+    zip_path, _ = app.procesar_lote(rutas, "combinado", 0, *_ajustes(app), progress=Progreso())
+    assert sorted(zipfile.ZipFile(zip_path).namelist()) == ["IMG_0001_2_estudio.png", "IMG_0001_estudio.png"]

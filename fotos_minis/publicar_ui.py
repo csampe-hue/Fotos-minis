@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 import webbrowser
 from datetime import date
 from pathlib import Path
@@ -320,6 +321,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 instrucciones = gr.Markdown()
     pregunta = gr.State("")
     registrado = gr.State("")
+    id_publicacion = gr.State("")    # cambia en cada «Preparar»: volver a guardar sustituye, otra va aparte
 
     campos = [miniatura, fabricante, epoca, juego, juego_otro, ejercito, tecnicas, pinturas, en_curso, notas,
               enfoque]
@@ -459,7 +461,8 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 gr.update(choices=ig.catalogo_hashtags(excluir=pub.hashtags + pref), value=[]),
                 cap, info, pub.alt_text, ig.texto_musica(pub.musica), titulos_txt, sub, pngs,
                 ig.instrucciones_historia(menc, pub.pregunta, encuesta=pub.encuesta), pub.pregunta, "",
-                gr.update(choices=ig.catalogo_menciones(), value=menc), "")   # nueva publicación: aún sin registrar
+                gr.update(choices=ig.catalogo_menciones(), value=menc), "",   # nueva publicación: aún sin registrar
+                uuid.uuid4().hex)
 
     def registrar(cap, ya, fab, marcadas, nuevas, auto, pref, a_mano):
         """Guarda en el historial menciones y hashtags usados (una vez por publicación: aunque
@@ -489,7 +492,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
                 if copiado else "Instagram abierto. Copia el texto con el botón del cuadro de la publicación.")
         return registrar(cap, ya, fab, *sel)
 
-    def guardar(ficheros, cap, txt, alt_txt, pngs, preg, ya, marcadas, nuevas, auto, pref, a_mano, *valores):
+    def guardar(ficheros, cap, txt, alt_txt, pngs, preg, ya, ident, marcadas, nuevas, auto, pref, a_mano, *valores):
         rutas = _fotos(ficheros)
         if not rutas or not (cap or "").strip():
             raise gr.Error("Primero prepara la publicación.")
@@ -500,7 +503,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
                              titulos_historia=[], pregunta=preg or "", origen="editado", texto=txt or "")
         from PIL import Image
         pantallas = [Image.open(_ruta(p[0] if isinstance(p, (list, tuple)) else p)) for p in (pngs or [])]
-        carpeta = ig.exportar(carpeta_fotos(), d, pub, rutas, pantallas)
+        carpeta = ig.exportar(carpeta_fotos(), d, pub, rutas, pantallas, ident=ident or uuid.uuid4().hex)
         try:
             mostrar = f"~/{carpeta.relative_to(Path.home())}"
         except ValueError:
@@ -548,12 +551,12 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_preparar.click(preparar, [fotos, usar_claude, menciones_chk, menciones_nuevas, *campos],
                      [aviso, formato, texto, info_hook, tags_auto, tags_pref, tags_mano, caption, info_tags, alt, musica,
                       titulos, subtitulo, galeria, instrucciones, pregunta, guardado, menciones_chk,
-                      registrado])
+                      registrado, id_publicacion])
     b_prompt.click(copiar_prompt, [fotos, *campos], None)
     b_historias.click(hacer_pantallas, [fotos, titulos, subtitulo, *campos], galeria)
     datos_registro = [registrado, fabricante, menciones_chk, menciones_nuevas, tags_auto, tags_pref, tags_mano]
     b_instagram.click(abrir_instagram, [caption, *datos_registro], registrado, js=COPIAR_JS_VARIOS)
-    b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, menciones_chk,
+    b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, id_publicacion, menciones_chk,
                               menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
                     [guardado, registrado])
     ruta_claude.submit(cambiar_claude, ruta_claude, [ruta_claude, estado_claude], queue=False)

@@ -1456,44 +1456,84 @@ def _nombre_carpeta(d: Datos, hoy: date | None = None) -> str:
     return f"{hoy.isoformat()} {base[:40] or 'publicacion'}"
 
 
+def _id_guardado(carpeta: Path) -> str | None:
+    """Identificador de la publicación guardada en ``carpeta`` (None si no hay ninguna)."""
+    try:
+        return str(json.loads((carpeta / "publicacion.json").read_text(encoding="utf-8")).get("id", ""))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _carpeta_para(raiz: Path, nombre: str, ident: str) -> Path:
+    """La carpeta de la publicación. Si ya existe con OTRA publicación (otro ``ident``), se usa
+    «nombre (2)», «nombre (3)»…, para no pisarla. Sin ``ident`` se reutiliza siempre."""
+    carpeta, n = raiz / nombre, 1
+    while ident:
+        guardada = _id_guardado(carpeta)
+        if guardada is None or guardada == ident:
+            break
+        n += 1
+        carpeta = raiz / f"{nombre} ({n})"
+    return carpeta
+
+
+def _ficheros_de_la_app(carpeta: Path) -> list[Path]:
+    return (list(carpeta.glob("[0-9][0-9].jpg")) + list(carpeta.glob("historia_[0-9][0-9].png"))
+            + [carpeta / "publicacion.txt", carpeta / "publicacion.json"])
+
+
 def exportar(destino: Path, d: Datos, pub: Publicacion, fotos: list[str],
-             pantallas: list[Image.Image], hoy: date | None = None) -> Path:
+             pantallas: list[Image.Image], hoy: date | None = None, ident: str = "") -> Path:
     """Guarda todo en ``destino/Instagram/<fecha> <miniatura>/``: fotos numeradas en el
-    orden del carrusel, pantallas de historia y un publicacion.txt listo para copiar."""
-    carpeta = Path(destino) / "Instagram" / _nombre_carpeta(d, hoy)
-    carpeta.mkdir(parents=True, exist_ok=True)
-    # Al volver a guardar la misma publicación se quitan las fotos y pantallas de la vez
-    # anterior: si no, quedarían mezcladas con las nuevas (p. ej. 03.jpg de un carrusel más largo).
-    for viejo in list(carpeta.glob("[0-9][0-9].jpg")) + list(carpeta.glob("historia_[0-9][0-9].png")):
-        viejo.unlink(missing_ok=True)
-    for i, f in enumerate(fotos, 1):
-        im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
-        im.save(carpeta / f"{i:02d}.jpg", "JPEG", quality=95)
-    for i, p in enumerate(pantallas, 1):
-        p.save(carpeta / f"historia_{i:02d}.png")
-    texto = "\n".join([
-        f"FORMATO: {pub.formato}",
-        "",
-        "CAPTION",
-        "-------",
-        pub.caption,
-        "",
-        "ALT TEXT",
-        "--------",
-        pub.alt_text,
-        "",
-        "MÚSICA (sugerencias)",
-        "--------------------",
-        *[f"{i}. {e} · buscar «{b}» · {fr}" for i, (e, b, fr) in enumerate(pub.musica, 1)],
-        "",
-        "HISTORIA",
-        "--------",
-        instrucciones_historia(normalizar_menciones(re.findall(r"@[\w.]+", pub.caption)), pub.pregunta),
-    ])
-    (carpeta / "publicacion.txt").write_text(texto + "\n", encoding="utf-8")
-    (carpeta / "publicacion.json").write_text(
-        json.dumps({"datos": {**asdict(d), "fecha": (d.fecha or hoy or date.today()).isoformat()},
-                    "publicacion": asdict(pub)}, ensure_ascii=False, indent=2), encoding="utf-8")
+    orden del carrusel, pantallas de historia y un publicacion.txt listo para copiar.
+
+    ``ident`` identifica la publicación preparada: volver a guardarla sustituye lo de la vez
+    anterior (sin dejar fotos o pantallas viejas mezcladas), y otra publicación con el mismo
+    nombre ese día va a otra carpeta. Todo se escribe primero en una carpeta temporal: si algo
+    falla, lo que ya estaba guardado queda intacto. Otros ficheros del usuario no se tocan."""
+    import shutil
+    import tempfile
+    raiz = Path(destino) / "Instagram"
+    raiz.mkdir(parents=True, exist_ok=True)
+    carpeta = _carpeta_para(raiz, _nombre_carpeta(d, hoy), ident)
+    tmp = Path(tempfile.mkdtemp(prefix=".guardando-", dir=raiz))
+    try:
+        for i, f in enumerate(fotos, 1):
+            im = ImageOps.exif_transpose(Image.open(f)).convert("RGB")
+            im.save(tmp / f"{i:02d}.jpg", "JPEG", quality=95)
+        for i, p in enumerate(pantallas, 1):
+            p.save(tmp / f"historia_{i:02d}.png")
+        texto = "\n".join([
+            f"FORMATO: {pub.formato}",
+            "",
+            "CAPTION",
+            "-------",
+            pub.caption,
+            "",
+            "ALT TEXT",
+            "--------",
+            pub.alt_text,
+            "",
+            "MÚSICA (sugerencias)",
+            "--------------------",
+            *[f"{i}. {e} · buscar «{b}» · {fr}" for i, (e, b, fr) in enumerate(pub.musica, 1)],
+            "",
+            "HISTORIA",
+            "--------",
+            instrucciones_historia(normalizar_menciones(re.findall(r"@[\w.]+", pub.caption)), pub.pregunta),
+        ])
+        (tmp / "publicacion.txt").write_text(texto + "\n", encoding="utf-8")
+        (tmp / "publicacion.json").write_text(
+            json.dumps({"id": ident, "datos": {**asdict(d), "fecha": (d.fecha or hoy or date.today()).isoformat()},
+                        "publicacion": asdict(pub)}, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Todo listo: se sustituyen los ficheros de la app de la vez anterior.
+        carpeta.mkdir(parents=True, exist_ok=True)
+        for viejo in _ficheros_de_la_app(carpeta):
+            viejo.unlink(missing_ok=True)
+        for nuevo in tmp.iterdir():
+            nuevo.replace(carpeta / nuevo.name)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return carpeta
 
 
