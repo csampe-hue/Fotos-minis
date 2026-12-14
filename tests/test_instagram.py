@@ -516,3 +516,22 @@ def test_si_falla_el_guardado_queda_lo_anterior(tmp_path):
         ig.exportar(tmp_path / "s", d, pub, [fotos[0], str(rota)], [], hoy=date(2026, 12, 1), ident="A")
     assert sorted(p.name for p in carpeta.glob("*.jpg")) == ["01.jpg", "02.jpg", "03.jpg"]
     assert [p.name for p in (tmp_path / "s" / "Instagram").iterdir()] == [carpeta.name]   # sin temporales
+
+
+# --- Auditoría (ronda 3) ---------------------------------------------------- #
+
+def test_carpeta_existente_sin_id_no_se_pisa(tmp_path):
+    fotos = [_foto(tmp_path, "0.png")]
+    d = ig.Datos(miniatura="Orco")
+    vieja = tmp_path / "s" / "Instagram" / "2026-12-01 Orco"
+    vieja.mkdir(parents=True)
+    (vieja / "02.jpg").write_bytes(b"x")
+    (vieja / "publicacion.json").write_text("{corrupto")
+    nueva = ig.exportar(tmp_path / "s", d, ig.caption_plantilla(d, 1), fotos, [], hoy=date(2026, 12, 1), ident="A")
+    assert nueva.name == "2026-12-01 Orco (2)" and (vieja / "02.jpg").exists()
+
+
+def test_hashtags_de_texto_libre_en_espanol_no_son_automaticos():
+    etiquetas = ig.hashtags(ig.Datos(epoca="fantasia", juego="otro", juego_otro="El Señor de los Anillos",
+                                     pinturas="Vallejo y Pinturas Señorío"))
+    assert etiquetas[0] == "#wargaming" and "#vallejo" in etiquetas and "#pinturasseñorío" not in etiquetas

@@ -361,6 +361,8 @@ def hashtags(d: Datos) -> list[str]:
     # «Otro»: el hashtag sale del nombre que escribe Carlos. Un reglamento de la librería sin
     # hashtag propio no se inventa (el bloque principal empieza por #wargaming).
     juego = _etiqueta(d.juego_otro) if d.juego == "otro" else info.get("hashtag", "")
+    if not juego.isascii():                              # «#elseñordelosanillos»: los automáticos, en inglés
+        juego = ""
     if d.juego in JUEGOS_WARHAMMER:
         tercero = "#warhammercommunity"
     elif d.epoca == "fantasia":
@@ -379,7 +381,8 @@ def hashtags(d: Datos) -> list[str]:
     ampliado = list(EPOCAS.get(d.epoca, {}).get("hashtags", []))
     ampliado += HASHTAGS_COMUNIDAD
     # Una o varias marcas: «Vallejo, Army Painter» → #vallejo #armypainter.
-    ampliado += [_etiqueta(m) for m in re.split(r"[,;/&+]|\s+(?:y|and)\s+", d.pinturas or "") if m.strip()]
+    ampliado += [e for m in re.split(r"[,;/&+]|\s+(?:y|and)\s+", d.pinturas or "") if m.strip()
+                 for e in [_etiqueta(m)] if e.isascii()]
     fecha = d.fecha or date.today()
     if d.en_curso and fecha.weekday() == 2:      # miércoles
         ampliado.append("#wipwednesday")
@@ -1469,8 +1472,7 @@ def _carpeta_para(raiz: Path, nombre: str, ident: str) -> Path:
     «nombre (2)», «nombre (3)»…, para no pisarla. Sin ``ident`` se reutiliza siempre."""
     carpeta, n = raiz / nombre, 1
     while ident:
-        guardada = _id_guardado(carpeta)
-        if guardada is None or guardada == ident:
+        if not carpeta.exists() or _id_guardado(carpeta) == ident:
             break
         n += 1
         carpeta = raiz / f"{nombre} ({n})"
@@ -1495,6 +1497,8 @@ def exportar(destino: Path, d: Datos, pub: Publicacion, fotos: list[str],
     import tempfile
     raiz = Path(destino) / "Instagram"
     raiz.mkdir(parents=True, exist_ok=True)
+    for huerfana in raiz.glob(".guardando-*"):          # de un guardado interrumpido
+        shutil.rmtree(huerfana, ignore_errors=True)
     carpeta = _carpeta_para(raiz, _nombre_carpeta(d, hoy), ident)
     tmp = Path(tempfile.mkdtemp(prefix=".guardando-", dir=raiz))
     try:
@@ -1543,7 +1547,8 @@ def captions_anteriores(destino: Path, n: int = 3) -> str:
     if not raiz.is_dir():
         return ""
     salida = []
-    for j in sorted(raiz.glob("*/publicacion.json"), reverse=True)[:n]:
+    guardadas = [j for j in raiz.glob("*/publicacion.json") if not j.parent.name.startswith(".")]
+    for j in sorted(guardadas, reverse=True)[:n]:
         try:
             pub = json.loads(j.read_text(encoding="utf-8"))["publicacion"]
             salida.append(f"- hook: {pub['hook']} | question: {pub['pregunta']}")

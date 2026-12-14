@@ -503,13 +503,14 @@ def construir(carpeta_fotos: Callable[[], Path]):
                              titulos_historia=[], pregunta=preg or "", origen="editado", texto=txt or "")
         from PIL import Image
         pantallas = [Image.open(_ruta(p[0] if isinstance(p, (list, tuple)) else p)) for p in (pngs or [])]
-        carpeta = ig.exportar(carpeta_fotos(), d, pub, rutas, pantallas, ident=ident or uuid.uuid4().hex)
+        ident = ident or uuid.uuid4().hex                 # sin «Preparar» (texto de claude.ai): se fija aquí
+        carpeta = ig.exportar(carpeta_fotos(), d, pub, rutas, pantallas, ident=ident)
         try:
             mostrar = f"~/{carpeta.relative_to(Path.home())}"
         except ValueError:
             mostrar = str(carpeta)
         ya = registrar(cap, ya, d.fabricante, marcadas, nuevas, auto, pref, a_mano)
-        return f"Guardado en `{mostrar}` (fotos numeradas, historia y publicacion.txt).", ya
+        return f"Guardado en `{mostrar}` (fotos numeradas, historia y publicacion.txt).", ya, ident
 
     def guardar_registro(lista, cap, enlace, titulo_corto, pngs, *valores):
         d = _datos(*valores)
@@ -558,7 +559,7 @@ def construir(carpeta_fotos: Callable[[], Path]):
     b_instagram.click(abrir_instagram, [caption, *datos_registro], registrado, js=COPIAR_JS_VARIOS)
     b_guardar.click(guardar, [fotos, caption, texto, alt, galeria, pregunta, registrado, id_publicacion, menciones_chk,
                               menciones_nuevas, tags_auto, tags_pref, tags_mano, *campos],
-                    [guardado, registrado])
+                    [guardado, registrado, id_publicacion])
     ruta_claude.submit(cambiar_claude, ruta_claude, [ruta_claude, estado_claude], queue=False)
     ruta_claude.blur(cambiar_claude, ruta_claude, [ruta_claude, estado_claude], queue=False)
     b_registro.click(guardar_registro, [fotos, caption, enlace_post, titulo_post, galeria, *campos],
